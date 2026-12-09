@@ -7,7 +7,8 @@ from urllib.parse import quote, urlparse
 import httpx
 
 BASE_URL = 'https://paddleocr.aistudio-app.com'
-MODELS = ['PP-StructureV3', 'PaddleOCR-VL', 'PaddleOCR-VL-1.5', 'PaddleOCR-VL-1.6']
+MODELS = ['PP-StructureV3', 'PaddleOCR-VL-1.8']
+LEGACY_CLOUD_MODELS = frozenset({'PaddleOCR-VL', 'PaddleOCR-VL-1.5', 'PaddleOCR-VL-1.6'})
 OPTIONS = dict(useDocOrientationClassify=False, useDocUnwarping=False,
                useChartRecognition=False, visualize=False)
 

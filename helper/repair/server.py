@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from . import __version__
 from .engine import Engine
-from .local_structure import probe
+from .local_structure import probe, service_config
 from .files import atomic_json
 from .pdf import inspect
 from .copyright import extract as extract_copyright
@@ -96,7 +96,15 @@ def serve(data, connection):
                 if self.path=='/configure':
                     result = engine.configure(values)
                 elif self.path=='/local/check':
-                    result = probe(values)
+                    result = probe(values, fallback_api_key=engine.vl_api_key)
+                elif self.path=='/local/service/status':
+                    key = str(values.get('vlApiKey') or '') or engine.vl_api_key
+                    result = engine.vl_service.status(service_config(values), api_key=key)
+                elif self.path=='/local/service/start':
+                    key = str(values.get('vlApiKey') or '') or engine.vl_api_key
+                    result = engine.vl_service.start(service_config(values), api_key=key)
+                elif self.path=='/local/service/stop':
+                    result = engine.vl_service.stop(service_config(values))
                 elif self.path=='/inspect':
                     result = inspect(values['pdf'])
                 elif self.path=='/metadata/copyright':

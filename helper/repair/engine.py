@@ -12,11 +12,13 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import httpx
 import pymupdf as fitz
-from .api import OfficialAPI, RemoteError, collect, BASE_URL, MODELS, OPTIONS
+from .api import OfficialAPI, RemoteError, collect, BASE_URL, MODELS, LEGACY_CLOUD_MODELS, OPTIONS
 from .files import atomic_json, read_json, digest, verified_copy, replace_file
 from .pdf import inspect, generate, validate, PDF_LOCK
 from .schema import normalize
+from .align import ALIGN_MODES, has_block_lines
 from . import local_structure
+from .vl_service import VLServiceManager
 
 MAX_BYTES = 50_000_000
 TARGET_BYTES = 48_000_000
@@ -46,12 +48,17 @@ class Engine:
         self.cancelled = set()
         self.progress_saved = {}
         self.model_session = local_structure.ModelSession(self.root)
+        self.vl_service = VLServiceManager(self.root)
+        self.vl_auto_stop = True
         self.remote_slots = threading.BoundedSemaphore(2)
         self.activities, self.api_started = {}, {}
         self.api_factory = api_factory
         self.config = dict(concurrency=1, partConcurrency=2, dailyThreshold=20000, autoReplace=True,
-                           backupDir=str(self.root/'backups'), sidecars='archive', baseURL=BASE_URL,legacyPDFScale=0)
+                           backupDir=str(self.root/'backups'), sidecars='archive', baseURL=BASE_URL,
+                           legacyPDFScale=0, vlAlignMode='pixel')
+        self.det_env = None
         self.token = ''
+        self.vl_api_key = ''
         self.remote_paused = False
         self.stopping = False
         for file in self.root.glob('jobs/*/job.json'):
@@ -84,7 +91,7 @@ class Engine:
 
     def configure(self, values):
         with self.lock:
-            allowed = ('concurrency','partConcurrency','dailyThreshold','autoReplace','backupDir','sidecars','baseURL','legacyPDFScale')
+            allowed = ('concurrency','partConcurrency','dailyThreshold','autoReplace','backupDir','sidecars','baseURL','legacyPDFScale','vlAlignMode')
             for key in allowed:
                 if key in values:
                     self.config[key] = values[key]
@@ -95,17 +102,25 @@ class Engine:
             if not 0 <= scale <= 8 or not math.isfinite(scale):
                 raise ValueError('旧版 PDF 坐标倍率须在 0–8 之间；0 表示不推断')
             self.config['legacyPDFScale']=scale
+            if self.config['vlAlignMode'] not in ALIGN_MODES:
+                raise ValueError('不支持的 VL 文字层逐字对齐模式')
             if self.config['sidecars'] not in ('archive','hidden','import','link'):
                 raise ValueError('不支持的识别结果保存方式')
             if 'token' in values:
                 self.token = values['token']
+            if 'vlApiKey' in values:
+                self.vl_api_key = str(values['vlApiKey'] or '')
+            if 'localVLAutoStopService' in values:
+                self.vl_auto_stop = values.get('localVLAutoStopService') is True
+            if 'localPython' in values or 'localVLPython' in values:
+                self.det_env = local_structure.resolve_det_env(values)
             retain = None
             if values.get('localKeepModel') is True:
                 try:
                     retain = local_structure.settings(values)
                 except ValueError:
                     pass  # Invalid model settings should not block merging existing sidecars.
-            self.model_session.configure(retain)
+            self.model_session.configure(retain, api_key=self.vl_api_key)
             self.remote_paused = False
             for job in self.jobs.values():
                 if job.pop('recoverable',False):
@@ -159,9 +174,15 @@ class Engine:
         model = values.get('model','PP-StructureV3')
         local = local_structure.settings(values) if mode == 'local' else None
         if local:
-            model = 'PP-StructureV3'
-        if model not in MODELS:
+            model = local['model']
+        elif mode == 'ocr':
+            if model not in MODELS:
+                raise ValueError('不支持的官方文档解析模型')
+        elif model not in MODELS and model not in LEGACY_CLOUD_MODELS:
             raise ValueError('不支持的官方文档解析模型')
+        if mode == 'local' and 'vlApiKey' in values and values.get('vlApiKey'):
+            with self.lock:
+                self.vl_api_key = str(values['vlApiKey'])
         json_path, md_path, sidecar_hash = None, None, ''
         if mode == 'merge':
             json_path = str(Path(values['json']).resolve(strict=True))
@@ -169,13 +190,18 @@ class Engine:
             sidecar_hash = digest(json_path)+digest(md_path)
             normalize(read_json(json_path), info['pages'], Path(md_path).read_text(encoding='utf-8-sig'),
                       pdf_dimensions=info['dimensions'],legacy_scale=self.config['legacyPDFScale'])
+        def _norm_local(cfg):
+            if not isinstance(cfg, dict):
+                return cfg
+            return cfg if 'model' in cfg else dict(model='PP-StructureV3', **cfg)
         with self.lock:
             for previous in self.jobs.values():
                 same_content = info['sha256'] in (previous['sha256'],previous.get('outputHash'))
                 if (previous['target']==str(path) and previous['mode']==mode and same_content
                     and previous.get('sidecarHash','')==sidecar_hash and previous['model']==model
                     and previous.get('legacyPDFScale',0)==self.config['legacyPDFScale']
-                    and previous.get('localSettings') == local
+                    and previous.get('vlAlignMode','pixel')==self.config['vlAlignMode']
+                    and _norm_local(previous.get('localSettings')) == local
                     and (local or previous['baseURL']==self.config['baseURL'])):
                     # An explicit retry resumes this job; never silently submit another POST.
                     if (previous['state'] in ('done','committed') and
@@ -191,7 +217,7 @@ class Engine:
                 baseURL=self.config['baseURL'], state='preparing', created=timestamp(),
                 attachment=values.get('attachment'), parent=values.get('parent'),
                 autoReplace=bool(self.config['autoReplace']), backupDir=self.config['backupDir'],
-                legacyPDFScale=self.config['legacyPDFScale'],
+                legacyPDFScale=self.config['legacyPDFScale'], vlAlignMode=self.config['vlAlignMode'],
                 sidecars=self.config['sidecars'], sidecarHash=sidecar_hash, parts=[],
                 apiSeconds=0, pdfSeconds=0, message='准备后台任务')
             if local:
@@ -254,22 +280,87 @@ class Engine:
                 with guard:
                     self._ocr(job)
             elif job['mode']=='local' and not all((directory/file).is_file() for file in ('result.md','result.json')):
-                self.save(job,state='recognizing',message='正在准备本机 PP-StructureV3 识别')
+                local_model = job.get('model') or 'PP-StructureV3'
+                local_cfg = job['localSettings']
+                if local_model == 'PP-StructureV3' and local_cfg.get('device') != 'cpu':
+                    # Prevent 8GB VRAM conflict when switching from managed VL vLLM to V3 GPU.
+                    self.vl_service.stop(only_if_managed=True)
+                elif local_model == 'PaddleOCR-VL-1.8' and local_cfg.get('backend', 'native') != 'native' and local_cfg.get('autoStartService'):
+                    st = self.vl_service.status(local_cfg, api_key=self.vl_api_key)
+                    if not st['running']:
+                        self.save(job,state='recognizing',message='正在启动本机 VLM 加速服务（冷启动约需 1–2 分钟）')
+                        self.progress(job,'localStartingService',0,job['pages'])
+                        self.vl_service.start(local_cfg, api_key=self.vl_api_key, wait_ready=True, cancel=lambda: self.check_cancel(job))
+                self.save(job,state='recognizing',message=f'正在准备本机 {local_model} 识别')
                 self.progress(job,'local',0,job['pages'])
                 started = time.monotonic()
                 try:
-                    run = self.model_session.recognize(job['localSettings'],directory,job['pages'],
-                        lambda:self.check_cancel(job),lambda *args:self.progress(job,*args))
+                    if local_model == 'PaddleOCR-VL-1.8':
+                        run = self.model_session.recognize(
+                            job['localSettings'], directory, job['pages'],
+                            lambda: self.check_cancel(job), lambda *args: self.progress(job, *args),
+                            api_key=self.vl_api_key,
+                        )
+                    else:
+                        run = self.model_session.recognize(
+                            job['localSettings'], directory, job['pages'],
+                            lambda: self.check_cancel(job), lambda *args: self.progress(job, *args),
+                        )
                     self.save(job,localRun=run)
                 finally:
                     self.save(job,localSeconds=round(job.get('localSeconds',0)+time.monotonic()-started,3))
             self.check_cancel(job)
+            if (directory/'result.json').is_file() and (directory/'result.md').is_file():
+                self.save(job,json=str(directory/'result.json'),md=str(directory/'result.md'))
             self.save(job,state='generating',message='本地生成不可见文字层')
             started = time.monotonic()
-            result = generate(directory/'source.pdf',read_json(directory/'result.json'),
-                (directory/'result.md').read_text(encoding='utf-8-sig'),directory/'searchable.pdf',
+            raw_result = read_json(directory/'result.json')
+            md_text = (directory/'result.md').read_text(encoding='utf-8-sig')
+            align_mode = job.get('vlAlignMode', 'pixel')
+            det_pages = None
+            align_warnings = []
+            if align_mode == 'det':
+                try:
+                    dims = job.get('dimensions') or inspect(directory/'source.pdf')['dimensions']
+                    preview_pages, _ = normalize(
+                        raw_result, job['pages'], md_text,
+                        pdf_dimensions=dims, legacy_scale=job.get('legacyPDFScale', 0),
+                    )
+                    if has_block_lines(preview_pages):
+                        det_file = directory / 'det-lines.json'
+                        if det_file.is_file():
+                            det_pages = read_json(det_file)
+                        else:
+                            det_env = self.det_env
+                            if det_env is None and isinstance(job.get('localSettings'), dict):
+                                ls = job['localSettings']
+                                if ls.get('python'):
+                                    det_env = dict(python=ls['python'], cache=ls.get('cache', ''))
+                            if det_env:
+                                block_pages = [p['index'] for p in preview_pages if any(l.get('block') for l in p.get('lines', []))]
+                                self.save(job, state='generating', message='正在用本机神经网络定位文字行（优先 GPU 自动加速）')
+                                self.progress(job, 'detAlign', 0, len(block_pages))
+                                det_pages = local_structure.detect_lines(
+                                    det_env, directory/'source.pdf', det_file,
+                                    page_indices=block_pages,
+                                    cancel=lambda: self.check_cancel(job),
+                                    progress=lambda *args: self.progress(job, *args),
+                                )
+                            else:
+                                align_warnings.append('未配置可用的本机 PaddleOCR 环境，逐字对齐已自动回退为像素投影模式')
+                                align_mode = 'pixel'
+                except InterruptedError:
+                    raise
+                except Exception as det_exc:
+                    align_warnings.append(f'本机神经网络行检测未就绪（{str(det_exc)[:120]}），已自动回退为像素投影模式')
+                    align_mode = 'pixel'
+                    det_pages = None
+            result = generate(directory/'source.pdf', raw_result, md_text, directory/'searchable.pdf',
                 cancelled=lambda:self.stopping or job['id'] in self.cancelled,
-                legacy_scale=job.get('legacyPDFScale',0),progress=lambda *args:self.progress(job,*args))
+                legacy_scale=job.get('legacyPDFScale',0), align_mode=align_mode, det_pages=det_pages,
+                progress=lambda *args:self.progress(job,*args))
+            if align_warnings:
+                result['warnings'] = list(dict.fromkeys(result.get('warnings', []) + align_warnings))
             self.check_cancel(job)
             self.save(job,state='ready',report=result,pdfSeconds=round(time.monotonic()-started,3),
                 outputHash=digest(directory/'searchable.pdf'),
@@ -667,5 +758,7 @@ class Engine:
         self.stopping = True
         self.pool.shutdown(wait=True,cancel_futures=True)
         self.model_session.configure(None)
+        if self.vl_auto_stop:
+            self.vl_service.stop(only_if_managed=True)
         for client in self.api_clients.values():
             client.close()

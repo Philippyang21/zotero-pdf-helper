@@ -5,6 +5,7 @@ from pathlib import Path
 import pymupdf as fitz
 from .files import digest
 from .schema import normalize
+from .align import align_pages
 
 # MuPDF must not be called concurrently from multiple Python threads.
 PDF_LOCK = threading.RLock()
@@ -28,13 +29,14 @@ def inspect(path):
                     dimensions=[dict(width=p.rect.width, height=p.rect.height, rotation=p.rotation) for p in doc])
 
 
-def generate(source, raw, markdown, output, cancelled=lambda:False, *, legacy_scale=0, progress=lambda *args:None):
+def generate(source, raw, markdown, output, cancelled=lambda:False, *, legacy_scale=0, align_mode='pixel', det_pages=None, progress=lambda *args:None):
     progress('waiting',0,0)
     with PDF_LOCK, fitz.open(source) as doc:
         if doc.is_encrypted or doc.needs_pass or doc.get_sigflags() > 0:
             raise ValueError('加密或带签名 PDF 不能自动修改')
         dimensions=[dict(width=p.rect.width,height=p.rect.height) for p in doc]
         pages, warnings = normalize(raw, len(doc), markdown,pdf_dimensions=dimensions,legacy_scale=legacy_scale)
+        pages = align_pages(doc, pages, mode=align_mode, det_pages=det_pages, warnings=warnings)
         inserted, touched = 0, []
         progress('writing',0,len(pages))
         for number,data in enumerate(pages,1):

@@ -29,6 +29,19 @@ def quad(box):
     return [list(p) for p in pts]
 
 
+def _block_quad(block):
+    for key in ('block_quad', 'block_polygon_points'):
+        pts = block.get(key)
+        if isinstance(pts, (list, tuple)) and len(pts) == 4 and all(
+            isinstance(v, (list, tuple)) and len(v) == 2 for v in pts
+        ):
+            try:
+                return quad(pts)
+            except ValueError:
+                pass
+    return quad(block.get('block_bbox'))
+
+
 def _unpack(raw):
     if isinstance(raw, dict) and raw.get('schema') == 'zotero-paddleocr/1':
         return raw['pages'], True
@@ -112,13 +125,19 @@ def normalize(raw, expected_pages, markdown='', *, pdf_dimensions=None, legacy_s
                 owner = min(owners)[1] if owners else len(blocks)
                 lines.append(dict(text=text, quad=q, order=(owner, min(p[1] for p in q), order)))
             if not lines:
-                # Block-level coordinates remain useful but selection is less precise.
+                # Block-level coordinates remain useful; align.py can refine them to lines.
+                ocr_images = page.get('model_settings', {}).get('use_ocr_for_image_block') is True
                 for order, block in enumerate(blocks):
-                    if block.get('block_label') in ('image', 'chart', 'seal'):
+                    label = block.get('block_label')
+                    if label in ('image', 'header_image', 'footer_image') and not ocr_images:
                         continue
-                    text = re.sub('<[^>]+>', ' ', clean_text(block.get('block_content', ''))).strip()
+                    raw_content = clean_text(block.get('block_content', ''))
+                    text = re.sub('<[^>]+>', ' ', raw_content).strip()
                     if text:
-                        lines.append(dict(text=text, quad=quad(block.get('block_bbox')), order=order))
+                        item = dict(text=text, quad=_block_quad(block), order=order, block=True, label=label or '')
+                        if label == 'table' and '<tr' in raw_content.lower():
+                            item['html'] = raw_content
+                        lines.append(item)
                 if lines:
                     warnings.append(f'第 {index+1} 页仅有块级定位，复制范围可能较宽')
         lines.sort(key=lambda line: line['order'])
