@@ -37,6 +37,11 @@
 #pocr-preferences .pocr-rules>summary{margin:0}
 #pocr-preferences .pocr-rules h3{margin-top:18px}
 #pocr-preferences details p{margin-top:10px}
+#pocr-preferences .pocr-advanced{margin-top:16px;padding:12px 14px;border:1px solid var(--pocr-border);border-radius:8px;background:var(--pocr-soft)}
+#pocr-preferences .pocr-advanced>summary{font-size:.98em}
+#pocr-preferences .pocr-subdetails{margin-top:10px;padding:10px 12px;border:1px solid var(--pocr-border);border-radius:7px;background:Canvas}
+#pocr-preferences .pocr-subdetails>summary{font-size:.94em}
+#pocr-preferences .pocr-subcard{margin-top:12px;padding:12px 14px;border:1px solid var(--pocr-border);border-radius:8px;background:var(--pocr-soft)}
 #pocr-preferences .pocr-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 #pocr-preferences .pocr-savebar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 15px;margin-top:20px;padding:15px 0;border-top:1px solid var(--pocr-border)}
 #pocr-preferences .pocr-savebar p{font-size:.87em;color:var(--pocr-muted);margin:0;flex:1 1 180px}

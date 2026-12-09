@@ -19,14 +19,12 @@ function render(state) {
   el('summary').textContent=`处理中 ${active} · 已完成/已生成 ${done} · 待处理 ${attention}`;
   el('busy').hidden=!app.busyMessage;
   el('busy-text').textContent=app.busyMessage||'';
-  el('quota-status').textContent='账户已用 / 剩余额度：未知（未接入官方查询）';
-  el('usage').textContent='本插件今日提交记录：'+(Object.entries(state.usage||{}).map(([model,u])=>`${model} 获得任务 ID ${u.accepted} 页，回执待确认 ${u.uncertain} 页`).join('；') || '尚无提交')+`。本地提醒阈值 ${state.dailyThreshold||20000} 页。提交页数不代表实际消耗，且不包含其他客户端。`;
   el('jobs').replaceChildren();
   for(const job of jobs){
     const view=RepairProgress.view(job,app.finalizePhase.get(job.id),app.finalizeErrors.get(job.id));
     const row=node('tr');row.className=(selectedID===job.id ? 'selected ' : '')+view.tone;
     row.tabIndex=0;row.setAttribute('aria-selected',String(selectedID===job.id));
-    const name=node('td');name.append(node('strong',job.target.split(/[\\/]/).pop()),node('div',`${job.pages} 页 · ${job.mode==='merge' ? '合并已有结果 · OCR 0 页' : job.mode==='local' ? '本机 PP-StructureV3' : job.model}`,'muted'));
+    const name=node('td');name.append(node('strong',job.target.split(/[\\/]/).pop()),node('div',`${job.pages} 页 · ${job.mode==='merge' ? '合并已有结果 · OCR 0 页' : job.mode==='local' ? '本机 '+(job.model||'PP-StructureV3') : job.model}`,'muted'));
     const status=node('td');status.append(node('span',view.label,'badge '+view.tone));
     const progress=node('td');progress.append(bar(view),node('div',view.text,'muted'));
     const time=node('td',RepairProgress.timing(job),'timing');
@@ -58,7 +56,7 @@ function render(state) {
   }
   el('segment-panel').hidden=!(job.parts||[]).length;
   el('steps').replaceChildren();
-  const stepIndex={queued:0,preparing:0,splitting:0,recognizing:1,remote:1,local:1,localLoading:1,localSaving:1,waiting:2,generating:2,writing:2,saving:3,checking:3,ready:3,sidecars:3,applying:3,backup:3,replacing:3,committing:3,indexing:3,committed:3,complete:4}[view.stage];
+  const stepIndex={queued:0,preparing:0,splitting:0,recognizing:1,remote:1,local:1,localStartingService:1,localLoading:1,localSaving:1,waiting:2,generating:2,detAlign:2,writing:2,saving:3,checking:3,ready:3,sidecars:3,applying:3,backup:3,replacing:3,committing:3,indexing:3,committed:3,complete:4}[view.stage];
   for(const [i,text] of ['准备','识别 / 复用','写入文字','保存与更新','完成'].entries())el('steps').append(node('span',text,i===stepIndex ? 'current' : i<stepIndex ? 'passed' : ''));
   const receipt=app.receipts[job.id]||{};
   const storage={archive:'独立存档条目（Zotero 文件同步）',hidden:'插件本地隐藏目录（不随库同步）',import:'原文献下的存储附件',link:'原文献下的链接附件（文件不随库同步）'}[receipt.storage||job.sidecars]||job.sidecars;
@@ -87,7 +85,6 @@ window.addEventListener('load',async()=>{
   el('organize').onclick=action(async()=>{await app.organizeSidecars(requireJob());el('message').textContent='MD/JSON 已收纳，PDF 无需重新转换。';render(app.state);});
   el('archive').onclick=action(async()=>{await app.showArchive(requireJob());});
   el('folder').onclick=()=>app.openPath(app.data);
-  el('quota').onclick=()=>app.openQuota();el('quota-rules').onclick=()=>app.openQuotaRules();
   el('bind').onclick=action(async()=>{
     const job=requireJob();const part=window.prompt('填写页段编号（从 1 开始）','1');if(part===null)return;
     const index=Number(part)-1;if(!Number.isInteger(index)||!job.parts[index])throw new Error('页段编号无效');

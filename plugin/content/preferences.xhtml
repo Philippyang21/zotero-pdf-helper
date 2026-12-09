@@ -65,28 +65,153 @@
     </html:div>
     <html:div id="pocr-ocr-settings" data-settings-group="ocr" hidden="hidden">
      <html:section id="pocr-page-account" data-settings-page="account" class="pocr-page" hidden="hidden" aria-labelledby="pocr-title-account">
-      <html:header class="pocr-page-title"><html:span class="pocr-badge">本机 + 云端可同时使用</html:span><html:h2 id="pocr-title-account">账号与模型</html:h2><html:p>配置本机和云端识别方式。右键 PDF 附件可选择使用哪种方式识别，两者可同时运行。已有 MD/JSON 仍可直接合并。</html:p></html:header>
-      <html:div class="pocr-card"><html:h3>本机 PP-StructureV3 识别</html:h3>
-       <html:label class="pocr-check"><html:input id="pocr-localEnabled" type="checkbox" /><html:span>启用本机识别<html:small>关闭后右键菜单中的"本机识别"不可用；云端识别不受影响。</html:small></html:span></html:label>
+      <html:header class="pocr-page-title"><html:span class="pocr-badge">本机 + 云端可同时使用</html:span><html:h2 id="pocr-title-account">账号与模型</html:h2><html:p>配置本机和云端识别方式。右键 PDF 附件可随时选择用本机或云端识别，两者互不干扰；已有 MD/JSON 可直接合并重生成文字层。</html:p></html:header>
+      <html:div class="pocr-card"><html:h3>本机识别</html:h3>
+       <html:label class="pocr-check"><html:input id="pocr-localEnabled" type="checkbox" /><html:span>启用本机识别<html:small>使用自己电脑上的模型离线识别，不消耗云端额度。关闭后右键菜单的“本机识别”不可用，不影响云端识别。</html:small></html:span></html:label>
        <html:div id="pocr-local-fields">
-        <html:label class="pocr-field"><html:span>PaddleOCR 部署目录或 Python 程序</html:span><html:input id="pocr-localPython" type="text" spellcheck="false" placeholder="选择部署目录，或粘贴已安装 PaddleOCR 的 Python 完整路径" /></html:label>
-        <html:button type="button" id="pocr-local-browse">选择目录…</html:button>
-        <html:label class="pocr-field"><html:span>运行设备</html:span><html:select id="pocr-localDevice"><html:option value="auto">自动（有可用 CUDA GPU 时使用，否则用 CPU）</html:option><html:option value="cpu">CPU</html:option><html:option value="gpu:0">第一块 CUDA GPU</html:option></html:select></html:label>
-        <html:label class="pocr-check"><html:input id="pocr-localFormula" type="checkbox" /><html:span>公式识别<html:small>把数学公式转换为 LaTeX。纯文字材料可关闭以减少模型占用。</html:small></html:span></html:label>
-        <html:label class="pocr-check"><html:input id="pocr-localKeepModel" type="checkbox" /><html:span>连续处理加速<html:small>保留已加载的模型，供下一份同配置 PDF 使用。关闭后会在当前识别结束时释放内存或显存。</html:small></html:span></html:label>
-        <html:details><html:summary>自定义模型位置（通常留空）</html:summary>
-         <html:label class="pocr-field"><html:span>PaddleX 缓存目录</html:span><html:input id="pocr-localCache" type="text" placeholder="包含 official_models 的目录" /></html:label>
-         <html:label class="pocr-field"><html:span>PP-StructureV3 配置文件</html:span><html:input id="pocr-localConfig" type="text" placeholder="自定义模型可填写本机 YAML 文件完整路径" /></html:label>
-        </html:details>
+        <html:label class="pocr-field" for="pocr-localModel"><html:span>本机识别模型</html:span><html:select id="pocr-localModel"><html:option value="PP-StructureV3">PP-StructureV3（经典多模块 · 速度快、原生逐行坐标）</html:option><html:option value="PaddleOCR-VL-1.8">PaddleOCR-VL-1.8（0.9B 视觉大模型 · 古籍/复杂排版/表格更准）</html:option></html:select></html:label>
+        <html:p class="pocr-help">两套模型各自独立保存路径与参数，切换不会覆盖设置。建议：普通现代印刷文献选 V3 速度快；古籍、复杂表格或跨页长文选 VL-1.8。</html:p>
+        <html:div id="pocr-local-v3-panel">
+         <html:label class="pocr-field"><html:span>PP-StructureV3 部署目录或 Python 程序</html:span><html:input id="pocr-localPython" type="text" spellcheck="false" placeholder="例如 E:\AI\PP-StructureV3，或该环境的 python.exe 完整路径" /></html:label>
+         <html:p class="pocr-help">指向已安装 PP-StructureV3 的文件夹，插件会自动找到其中的虚拟环境 Python 和离线模型目录。</html:p>
+         <html:button type="button" id="pocr-local-browse">选择目录…</html:button>
+         <html:label class="pocr-field"><html:span>运行设备</html:span><html:select id="pocr-localDevice"><html:option value="auto">自动（有可用 NVIDIA 显卡时用显卡，否则用 CPU）</html:option><html:option value="cpu">仅用 CPU（不占显存，速度较慢）</html:option><html:option value="gpu:0">强制使用第一块 CUDA 显卡</html:option></html:select></html:label>
+         <html:p class="pocr-help">建议保持“自动”；如果显卡显存被其他程序占满，可切到 CPU。</html:p>
+         <html:label class="pocr-check"><html:input id="pocr-localFormula" type="checkbox" /><html:span>数学公式识别<html:small>将页面上的公式转为 LaTeX。建议：理工科论文保持开启；纯人文社科/古籍可关闭，减少内存占用并提速。</html:small></html:span></html:label>
+         <html:details class="pocr-subdetails"><html:summary>自定义 V3 模型位置（一般不用改）</html:summary>
+          <html:label class="pocr-field"><html:span>PaddleX 模型缓存目录</html:span><html:input id="pocr-localCache" type="text" placeholder="留空自动识别部署目录下的 models 文件夹" /></html:label>
+          <html:p class="pocr-help">存放已下载权重（包含 official_models）的目录。建议留空自动识别。</html:p>
+          <html:label class="pocr-field"><html:span>自定义配置文件（YAML）</html:span><html:input id="pocr-localConfig" type="text" placeholder="留空使用官方默认配置" /></html:label>
+          <html:p class="pocr-help">仅在自己微调了 PP-StructureV3 产线 YAML 时填写。建议留空。</html:p>
+         </html:details>
+        </html:div>
+        <html:div id="pocr-local-vl-panel" hidden="hidden">
+         <html:div class="pocr-subcard">
+          <html:label class="pocr-field" for="pocr-localVLPreset"><html:span>快捷场景预设（先选一套常用组合）</html:span><html:select id="pocr-localVLPreset"><html:option value="book">通用中文扫描书（推荐 · 最快最稳）</html:option><html:option value="skewed">歪斜 / 翻拍文档（开启倾斜与形变矫正）</html:option><html:option value="academic">含图表与印章的学术文献 / 档案</html:option><html:option value="custom">自定义（保留你的手工勾选）</html:option></html:select></html:label>
+          <html:p id="pocr-vl-preset-description" class="pocr-help"></html:p>
+         </html:div>
+         <html:label class="pocr-field"><html:span>VL-1.8 部署目录或 Python 程序</html:span><html:input id="pocr-localVLPython" type="text" spellcheck="false" placeholder="例如 E:\AI\paddleocr-vl，或该环境的 python.exe 完整路径" /></html:label>
+         <html:p class="pocr-help">指向你本机部署 PaddleOCR-VL-1.8 的文件夹。建议直接点下方“选择目录…”选中根目录（如 E:\AI\paddleocr-vl），插件会自动定位 Python、模型和启停脚本。</html:p>
+         <html:button type="button" id="pocr-local-vl-browse">选择目录…</html:button>
+         <html:label class="pocr-field"><html:span>运行设备（负责切分页面版面）</html:span><html:select id="pocr-localVLDevice"><html:option value="auto">自动（优先显卡，显存不足时自动降级到 CPU）</html:option><html:option value="cpu">CPU（配合 8GB 显存 Docker vLLM 强烈推荐）</html:option><html:option value="gpu:0">强制第一块 CUDA 显卡（仅建议 12GB+ 显存）</html:option></html:select></html:label>
+         <html:p class="pocr-help">决定用显卡还是 CPU 来切分页面上的标题、段落位置。建议：使用 Docker vLLM 且显存 ≤ 8GB（如 RTX 5060）时选“CPU”，把显存完整留给 vLLM；显存 ≥ 12GB 可选“自动”。</html:p>
+         <html:label class="pocr-field"><html:span>加速推理方式</html:span><html:select id="pocr-localVLBackend"><html:option value="vllm-server">vLLM 加速服务（推荐 · 速度快数十倍）</html:option><html:option value="native">本机 Python 原生直跑（无需 Docker，但较慢）</html:option><html:option value="sglang-server">SGLang 加速服务</html:option><html:option value="fastdeploy-server">FastDeploy 加速服务</html:option><html:option value="mlx-vlm-server">Apple Silicon MLX 加速服务（macOS）</html:option><html:option value="llama-cpp-server">llama.cpp 加速服务</html:option></html:select></html:label>
+         <html:p class="pocr-help">0.9B 视觉大模型算力消耗大，原生直跑单页可能需要几分钟，接入外部加速服务可提速数十倍。建议：已部署 Docker vLLM 时选“vLLM 加速服务”；未装 Docker 时才用原生直跑。</html:p>
+         <html:div id="pocr-local-vl-server-fields" hidden="hidden">
+          <html:label class="pocr-field"><html:span>加速服务地址</html:span><html:input id="pocr-localVLServerURL" type="url" spellcheck="false" placeholder="例如 http://127.0.0.1:8118/v1" /></html:label>
+          <html:p class="pocr-help">插件把切分好的文字区域发给这个地址识别。建议：本机 Docker vLLM 填 <html:code>http://127.0.0.1:8118/v1</html:code>。</html:p>
+          <html:label class="pocr-field"><html:span>同时识别的区域数量（并发数）</html:span><html:input id="pocr-localVLMaxConcurrency" type="number" min="1" max="128" step="1" placeholder="留空默认；8GB 显存建议填 4" /></html:label>
+          <html:p class="pocr-help">让加速服务一次同时识别一页里的几个段落块。数字越大越快，但越占显存。建议：8GB 显存填 2–4（填 4 是速度与防爆显存的最佳平衡；若报显存不足降为 2）；16GB 以上显存可填 8–16。</html:p>
+          <html:div id="pocr-vl-service-control" class="pocr-subcard">
+           <html:p id="pocr-vl-service-status" class="pocr-callout" role="status" aria-live="polite">加速服务状态：未检测（点击“启动加速服务”或“刷新状态”）</html:p>
+           <html:div class="pocr-actions">
+            <html:button type="button" id="pocr-vl-service-start" class="pocr-primary">启动加速服务</html:button>
+            <html:button type="button" id="pocr-vl-service-stop" class="pocr-danger">停止加速服务（释放显存）</html:button>
+            <html:button type="button" id="pocr-vl-service-refresh">刷新状态</html:button>
+           </html:div>
+           <html:label class="pocr-check"><html:input id="pocr-localVLAutoStartService" type="checkbox" /><html:span>识别前自动启动加速服务<html:small>开启后无需每次手动去文件夹点启动脚本（前提是已打开 Docker Desktop；冷启动约 1–2 分钟）。建议：经常用 VL-1.8 时开启。</html:small></html:span></html:label>
+           <html:label class="pocr-check"><html:input id="pocr-localVLAutoStopService" type="checkbox" /><html:span>退出 Zotero 时自动停止并释放显存<html:small>自动回收由插件拉起的容器（约释放 4.8 GB 显存），不会误关你手动开的窗口；切去跑 V3 显卡识别时也会自动让出显存。建议保持开启。</html:small></html:span></html:label>
+          </html:div>
+         </html:div>
+         <html:label class="pocr-check"><html:input id="pocr-localVLUseLayoutDeform" type="checkbox" /><html:span>歪斜与翻拍矫正<html:small>识别前自动把扫歪或拍照变形的文字区域扶正，且保留原图精确位置。建议：平整扫描书保持关闭（更快）；歪斜影印本或手机拍书时开启。</html:small></html:span></html:label>
+         <html:label class="pocr-check"><html:input id="pocr-localVLUseChartRecognition" type="checkbox" /><html:span>图表转表格识别<html:small>将柱状图、折线图等统计图表解析成数据表格并写入文字层。建议：纯文字/古籍关闭；含大量数据图表的社科/理工论文开启。</html:small></html:span></html:label>
+         <html:label class="pocr-check"><html:input id="pocr-localVLUseSealRecognition" type="checkbox" /><html:span>印章文字识别<html:small>专门识别红章、公章或藏书印里的文字。建议：普通书刊关闭；档案、公文或古籍印章较多时开启。</html:small></html:span></html:label>
+         <html:label class="pocr-check"><html:input id="pocr-localVLRestructurePages" type="checkbox" /><html:span>多页文档重构（仅优化 Markdown）<html:small>整本书识别完后自动把跨页断开的表格接起来并整理章节标题层级；只优化 Markdown，不影响 PDF 文字层坐标。建议开启。</html:small></html:span></html:label>
+         <html:div id="pocr-vl-restructure-fields" hidden="hidden" style="margin-left:24px">
+          <html:label class="pocr-check"><html:input id="pocr-localVLMergeTables" type="checkbox" /><html:span>自动合并跨页表格<html:small>把被分页截断的同一张表拼成完整表格。建议保持开启。</html:small></html:span></html:label>
+          <html:label class="pocr-check"><html:input id="pocr-localVLRelevelTitles" type="checkbox" /><html:span>自动整理多级标题层级<html:small>按全书结构修复一、二、三级标题嵌套，方便生成目录或喂给大模型。建议保持开启。</html:small></html:span></html:label>
+          <html:label class="pocr-check"><html:input id="pocr-localVLConcatenatePages" type="checkbox" /><html:span>把所有页面合并成单篇连续流<html:small>将逐页 Markdown 拼为单一连续文档。建议保持关闭，保留自然页间隔方便对照原书。</html:small></html:span></html:label>
+         </html:div>
+         <html:details id="pocr-vl-advanced" class="pocr-advanced"><html:summary>高级与微调参数（一般不用改）</html:summary>
+          <html:p class="pocr-help">以下全部保留官方 PaddleOCR-VL-1.8 完整参数。绝大多数情况下留空或保持默认就是最佳状态，只有遇到特殊文档或远程鉴权时才需要展开微调。</html:p>
+          <html:details class="pocr-subdetails"><html:summary>1. 推理服务连接与鉴权</html:summary>
+           <html:label class="pocr-field"><html:span>服务端模型名称（通常留空）</html:span><html:input id="pocr-localVLApiModelName" type="text" spellcheck="false" placeholder="留空自动匹配；如 PaddleOCR-VL-1.8-0.9B" /></html:label>
+           <html:p class="pocr-help">仅当加速服务同时挂载多个模型、或名字不是默认名时才需指定。建议留空（参数：vl_rec_api_model_name）。</html:p>
+           <html:label class="pocr-field"><html:span>服务端 API 密钥（通常留空）</html:span><html:input id="pocr-localVLApiKey" type="password" autocomplete="off" placeholder="仅连需要鉴权的远程自建服务时填写；留空保留已有密钥" /></html:label>
+           <html:p id="pocr-vl-key-state" class="pocr-help" role="status">正在检查密钥状态…</html:p>
+           <html:p class="pocr-help">本机 Docker vLLM 不需要密钥，保持留空即可（参数：vl_rec_api_key）。</html:p>
+           <html:div class="pocr-actions"><html:button type="button" id="pocr-delete-vl-key" class="pocr-danger">删除已保存的 VLM 密钥</html:button></html:div>
+           <html:label class="pocr-check"><html:input id="pocr-localVLUseQueues" type="checkbox" /><html:span>启用异步流水线队列<html:small>一边切分下一页版面、一边把已切好的区域送给大模型识别，提高吞吐。建议保持开启（参数：use_queues）。</html:small></html:span></html:label>
+           <html:label class="pocr-field"><html:span>自定义启动脚本路径（通常留空）</html:span><html:input id="pocr-localVLStartScript" type="text" spellcheck="false" placeholder="留空自动查找部署目录下的 start_vllm_server.cmd / .sh" /></html:label>
+           <html:p class="pocr-help">点击“启动加速服务”时执行的脚本。建议留空自动识别。</html:p>
+           <html:label class="pocr-field"><html:span>自定义停止脚本路径（通常留空）</html:span><html:input id="pocr-localVLStopScript" type="text" spellcheck="false" placeholder="留空自动查找部署目录下的 stop_vllm_server.cmd / .sh" /></html:label>
+           <html:p class="pocr-help">点击“停止加速服务”或退出 Zotero 时执行的脚本。建议留空自动识别。</html:p>
+          </html:details>
+          <html:details class="pocr-subdetails"><html:summary>2. 版面识别进阶</html:summary>
+           <html:label class="pocr-check"><html:input id="pocr-localVLUseLayoutDetection" type="checkbox" /><html:span>启用版面区域切分<html:small>先定位每块标题、段落和表格再识别，是往 PDF 写入文字层的前提。建议始终保持开启（参数：use_layout_detection）。</html:small></html:span></html:label>
+           <html:p id="pocr-vl-nolayout-warn" class="pocr-callout pocr-caution" hidden="hidden">关闭版面区域切分后将整页直接识别，不输出各区域坐标；MD/JSON 会完整保存，但无法套入 PDF 文字层。</html:p>
+           <html:div id="pocr-vl-prompt-field" hidden="hidden">
+            <html:label class="pocr-field"><html:span>整页单指令模式（仅关闭版面切分时生效）</html:span><html:select id="pocr-localVLPromptLabel"><html:option value="ocr">ocr（整页纯文本识别，默认）</html:option><html:option value="table">table（整页表格识别）</html:option><html:option value="formula">formula（整页公式识别）</html:option><html:option value="chart">chart（整页图表识别）</html:option><html:option value="seal">seal（整页印章识别）</html:option><html:option value="spotting">spotting（整页文字定位识别）</html:option></html:select></html:label>
+            <html:p class="pocr-help">关闭版面切分后，指定整页按哪种任务提示词识别。建议默认 ocr（参数：prompt_label）。</html:p>
+           </html:div>
+           <html:label class="pocr-check"><html:input id="pocr-localVLUseOcrForImageBlock" type="checkbox" /><html:span>对插图内部文字额外识别<html:small>对正文插图/照片里的文字补充识别并写入文字层。建议平时关闭；带文字的示意图、漫画或史料图版可开启（参数：use_ocr_for_image_block）。</html:small></html:span></html:label>
+           <html:label class="pocr-check"><html:input id="pocr-localVLMergeLayoutBlocks" type="checkbox" /><html:span>合并相邻碎片版面块<html:small>把被误拆开的同一段落自动合回一整块，减少断句。建议保持开启（参数：merge_layout_blocks）。</html:small></html:span></html:label>
+           <html:label class="pocr-check"><html:input id="pocr-localVLFormatBlockContent" type="checkbox" /><html:span>单块内容格式化为 Markdown<html:small>对单个识别块额外套用 Markdown 排版规则。建议默认关闭；需要更精细单块排版时可尝试（参数：format_block_content）。</html:small></html:span></html:label>
+           <html:label class="pocr-field"><html:span>Markdown 中过滤掉的区域类型（留空默认）</html:span><html:input id="pocr-localVLMarkdownIgnoreLabels" type="text" spellcheck="false" placeholder="英文逗号分隔，如 header,footer,number" /></html:label>
+           <html:p class="pocr-help">不想在导出 Markdown 里出现页眉、页脚或页码时可填如 header,footer,number。建议留空沿用官方默认（参数：markdown_ignore_labels）。</html:p>
+          </html:details>
+          <html:details class="pocr-subdetails"><html:summary>3. 版面与形变数值微调</html:summary>
+           <html:label class="pocr-field"><html:span>版面检测灵敏度阈值（0–1，留空默认）</html:span><html:input id="pocr-localVLLayoutThreshold" type="text" spellcheck="false" placeholder="例如 0.45 或按类别 JSON 字典" /></html:label>
+           <html:p class="pocr-help">数值越低越容易检出淡字或小注，但可能把噪点误当文字；越高越严格。建议留空（参数：layout_threshold）。</html:p>
+           <html:label class="pocr-field"><html:span>重叠区域自动去重</html:span><html:select id="pocr-localVLLayoutNMS"><html:option value="default">沿用模型默认（推荐）</html:option><html:option value="true">开启去重</html:option><html:option value="false">关闭去重</html:option></html:select></html:label>
+           <html:p class="pocr-help">防止同一段文字被框两次造成重复识别。建议沿用默认（参数：layout_nms）。</html:p>
+           <html:label class="pocr-field"><html:span>版面裁切框外扩比例（留空默认）</html:span><html:input id="pocr-localVLLayoutUnclipRatio" type="text" spellcheck="false" placeholder="正数或 [宽倍, 高倍]，如 [1.0, 1.0]" /></html:label>
+           <html:p class="pocr-help">略微放大裁切框边界以防切掉边角字。如果发现段落首尾漏字可试填 1.05，否则建议留空（参数：layout_unclip_ratio）。</html:p>
+           <html:label class="pocr-field"><html:span>重叠框合并策略</html:span><html:select id="pocr-localVLLayoutMergeMode"><html:option value="default">沿用模型默认（推荐）</html:option><html:option value="large">保留外层大框（large）</html:option><html:option value="small">保留内层小框（small）</html:option><html:option value="union">合并两者并集（union）</html:option></html:select></html:label>
+           <html:p class="pocr-help">两个版面框互相包含时的取舍方式。建议沿用默认（参数：layout_merge_bboxes_mode）。</html:p>
+           <html:label class="pocr-field"><html:span>版面区域轮廓形状</html:span><html:select id="pocr-localVLLayoutShapeMode"><html:option value="default">沿用模型默认（推荐）</html:option><html:option value="auto">自动选择（auto）</html:option><html:option value="rect">标准矩形（rect）</html:option><html:option value="quad">四边形（quad，适合轻度倾斜）</html:option><html:option value="poly">多边形（poly）</html:option></html:select></html:label>
+           <html:p class="pocr-help">控制输出区域框的几何形状。建议沿用默认（参数：layout_shape_mode）。</html:p>
+           <html:label class="pocr-field"><html:span>形变方向判定置信度（0–1，留空默认）</html:span><html:input id="pocr-localVLLayoutDeformConfThresh" type="number" min="0" max="1" step="any" placeholder="0–1，留空默认" /></html:label>
+           <html:p class="pocr-help">仅在开启“歪斜与翻拍矫正”时生效；数值越高越谨慎触发矫正。建议留空（参数：layout_deform_conf_thresh）。</html:p>
+           <html:label class="pocr-field"><html:span>触发矫正的最小倾斜角（度，留空默认）</html:span><html:input id="pocr-localVLLayoutDeformMinRoll" type="number" min="0" step="any" placeholder="角度（度），留空默认" /></html:label>
+           <html:p class="pocr-help">页面歪斜超过此角度才做旋转扶正，避免轻微误差带来重采样模糊。建议留空（参数：layout_deform_min_roll）。</html:p>
+           <html:label class="pocr-field"><html:span>触发矫正的最小剪切角（度，留空默认）</html:span><html:input id="pocr-localVLLayoutDeformMinShear" type="number" min="0" step="any" placeholder="角度（度），留空默认" /></html:label>
+           <html:p class="pocr-help">文字斜切畸变超过此角度才矫正。建议留空（参数：layout_deform_min_shear）。</html:p>
+           <html:label class="pocr-field"><html:span>触发矫正的最小梯形角（度，留空默认）</html:span><html:input id="pocr-localVLLayoutDeformMinKeystone" type="number" min="0" step="any" placeholder="角度（度），留空默认" /></html:label>
+           <html:p class="pocr-help">拍照透视呈梯形变形超过此角度才矫正。建议留空（参数：layout_deform_min_keystone）。</html:p>
+          </html:details>
+          <html:details class="pocr-subdetails"><html:summary>4. 模型生成与单页渲染</html:summary>
+           <html:label class="pocr-field"><html:span>单页渲染清晰度上限（最大长边像素）</html:span><html:input id="pocr-localVLMaxImageEdge" type="number" min="800" max="6000" step="100" placeholder="2000" /></html:label>
+           <html:p class="pocr-help">识别前把每页 PDF 转成图片时的像素上限。建议默认 2000；字迹极小的古籍夹注可调到 2600–3000；显存吃紧时可降到 1500。</html:p>
+           <html:label class="pocr-field"><html:span>采样温度（控制输出随机性，留空默认）</html:span><html:input id="pocr-localVLTemperature" type="number" min="0" max="2" step="any" placeholder="0–2，留空默认" /></html:label>
+           <html:p class="pocr-help">越大越容易“自由发挥”。OCR 需要严格忠实原文，建议留空（默认最稳定；参数：temperature）。</html:p>
+           <html:label class="pocr-field"><html:span>核采样范围（留空默认）</html:span><html:input id="pocr-localVLTopP" type="number" min="0" max="1" step="any" placeholder="0–1，留空默认" /></html:label>
+           <html:p class="pocr-help">与采样温度配合控制候选词范围。建议留空（参数：top_p）。</html:p>
+           <html:label class="pocr-field"><html:span>重复输出惩罚系数（留空默认）</html:span><html:input id="pocr-localVLRepetitionPenalty" type="number" min="0" step="any" placeholder="大于 0，留空默认" /></html:label>
+           <html:p class="pocr-help">仅当极少数页面出现“车轱辘话”死循环重复字时可尝试填 1.05–1.1，平时建议留空（参数：repetition_penalty）。</html:p>
+           <html:label class="pocr-field"><html:span>单块最大输出字数上限（Token 数，留空默认）</html:span><html:input id="pocr-localVLMaxNewTokens" type="number" min="1" step="1" placeholder="正整数，留空默认" /></html:label>
+           <html:p class="pocr-help">限制单个段落或超大表格最多输出的 Token 长度。若超大表格末尾被截断可适当调高（如 4096），平时建议留空（参数：max_new_tokens）。</html:p>
+           <html:label class="pocr-field"><html:span>视觉编码最小像素（留空默认）</html:span><html:input id="pocr-localVLMinPixels" type="number" min="1" step="1" placeholder="正整数，留空默认" /></html:label>
+           <html:p class="pocr-help">送入视觉大模型的单块图像最小像素下限。建议留空（参数：min_pixels）。</html:p>
+           <html:label class="pocr-field"><html:span>视觉编码最大像素（留空默认）</html:span><html:input id="pocr-localVLMaxPixels" type="number" min="1" step="1" placeholder="正整数，留空默认" /></html:label>
+           <html:p class="pocr-help">单块图像最大像素上限，降低可省显存但会损失细小字迹清晰度。建议留空（参数：max_pixels）。</html:p>
+          </html:details>
+          <html:details class="pocr-subdetails"><html:summary>5. 高风险预处理与自定义模型位置</html:summary>
+           <html:p class="pocr-callout pocr-caution">整页旋转或曲面展平会改变整页坐标，导致文字无法对齐原 PDF。触发后插件仍会保存 MD/JSON，但会拒绝写入错位文字层。建议下面两项保持关闭，除非你只要 Markdown 不要 PDF 文字层。</html:p>
+           <html:label class="pocr-check"><html:input id="pocr-localVLUseDocOrientation" type="checkbox" /><html:span>整页方向自动旋转（高风险）<html:small>自动把倒置或横躺的扫描页转正，会改变页面坐标。建议保持关闭（参数：use_doc_orientation_classify）。</html:small></html:span></html:label>
+           <html:label class="pocr-check"><html:input id="pocr-localVLUseDocUnwarping" type="checkbox" /><html:span>整页曲面展平矫正（高风险）<html:small>把整页弯曲书页照片拉平，会改变整页几何映射。建议保持关闭（参数：use_doc_unwarping）。</html:small></html:span></html:label>
+           <html:label class="pocr-field"><html:span>VL-1.8 模型缓存目录（通常留空）</html:span><html:input id="pocr-localVLCache" type="text" placeholder="留空自动识别部署目录下 models/official_models 及 doc_postprocess" /></html:label>
+           <html:p class="pocr-help">仅当你把模型单独移到其他盘符时才需手动指定。建议留空。</html:p>
+           <html:label class="pocr-field"><html:span>自定义配置文件（YAML，通常留空）</html:span><html:input id="pocr-localVLConfig" type="text" placeholder="自定义模型可填写本机 YAML 文件完整路径" /></html:label>
+           <html:p class="pocr-help">仅在加载自行修改的 PaddleX 产线配置文件时填写。建议留空。</html:p>
+          </html:details>
+         </html:details>
+        </html:div>
+        <html:label class="pocr-check"><html:input id="pocr-localKeepModel" type="checkbox" /><html:span>连续识别多份 PDF 时保留已加载模型<html:small>省去每份文档重新加载版面模型的时间，切模型或关闭开关后立即释放内存。建议：连续批量处理时开启，偶尔识别单份可关闭。</html:small></html:span></html:label>
         <html:button type="button" id="pocr-local-check">检测本地环境</html:button><html:p id="pocr-local-state" role="status" class="pocr-help"></html:p>
        </html:div>
       </html:div>
       <html:div class="pocr-card" id="pocr-cloud-account"><html:h3>连接云端识别服务</html:h3>
-       <html:label class="pocr-field" for="pocr-baseURL"><html:span>识别服务地址</html:span><html:input id="pocr-baseURL" type="url" spellcheck="false" /></html:label><html:p class="pocr-help">使用官方服务时保持默认地址。只有使用可信代理时才修改，必须以 https:// 开头；令牌会发送到这个地址。</html:p>
-       <html:label class="pocr-field" for="pocr-token"><html:span>AI Studio 访问令牌（Access Token）</html:span><html:input id="pocr-token" type="password" autocomplete="off" placeholder="更换时填写；留空保留已有令牌" /></html:label><html:p id="pocr-token-state" class="pocr-help" role="status">正在检查令牌状态…</html:p><html:p class="pocr-help">在 AI Studio 账户中取得后粘贴到这里。令牌类似账户密码，不要截图或发给别人；保存后不会显示完整内容。</html:p>
+       <html:label class="pocr-field" for="pocr-baseURL"><html:span>识别服务地址</html:span><html:input id="pocr-baseURL" type="url" spellcheck="false" /></html:label><html:p class="pocr-help">建议保持官方默认地址不变。只有使用可信代理时才修改（必须 https:// 开头），访问令牌会发送到此地址。</html:p>
+       <html:label class="pocr-field" for="pocr-token"><html:span>AI Studio 访问令牌（Access Token）</html:span><html:input id="pocr-token" type="password" autocomplete="off" placeholder="更换时填写；留空保留已有令牌" /></html:label><html:p id="pocr-token-state" class="pocr-help" role="status">正在检查令牌状态…</html:p><html:p class="pocr-help">在百度 AI Studio 账户设置中获取后粘贴到此。令牌等同密码，请勿截图分享；保存后隐藏明文。</html:p>
        <html:div class="pocr-actions"><html:button type="button" id="pocr-delete-token" class="pocr-danger">删除已保存的令牌</html:button></html:div>
       </html:div>
-      <html:div class="pocr-card" id="pocr-cloud-model"><html:h3>使用哪个识别模型</html:h3><html:label class="pocr-field" for="pocr-model"><html:span>默认模型</html:span><html:select id="pocr-model"><html:option>PP-StructureV3</html:option><html:option>PaddleOCR-VL</html:option><html:option>PaddleOCR-VL-1.5</html:option><html:option>PaddleOCR-VL-1.6</html:option></html:select></html:label></html:div>
+      <html:div class="pocr-card" id="pocr-cloud-model"><html:h3>云端识别模型</html:h3><html:label class="pocr-field" for="pocr-model"><html:span>云端默认模型</html:span><html:select id="pocr-model"><html:option value="PP-StructureV3">PP-StructureV3（经典版面 · 原生逐行坐标）</html:option><html:option value="PaddleOCR-VL-1.8">PaddleOCR-VL-1.8（新一代视觉大模型 · 理解更强）</html:option></html:select></html:label><html:p class="pocr-help">独立于本机模型选择；右键点击“云端识别”时使用此模型。选用云端 VL-1.8 时，同样受下方“文字层逐字选区”自动优化。</html:p></html:div>
+      <html:div class="pocr-card" id="pocr-vl-align-card"><html:h3>文字层逐字选区（VL-1.8 专用）</html:h3>
+       <html:label class="pocr-field" for="pocr-vlAlignMode"><html:span>段落块切分为逐行/逐字的方式</html:span><html:select id="pocr-vlAlignMode"><html:option value="det">本机神经网络行检测（推荐已配本机环境 · 优先 GPU 加速，选字最准）</html:option><html:option value="pixel">智能像素行对齐（零额外模型 · 云端 / 本机 / 合并全通用）</html:option><html:option value="off">关闭（保持原样段落块写入）</html:option></html:select></html:label>
+       <html:p id="pocr-vl-align-help" class="pocr-callout"></html:p>
+       <html:p class="pocr-help">说明：PP-StructureV3 本身已是逐行坐标，不受此设置影响。已用 VL-1.8 识别并保留 MD/JSON 的文献，切换此项后右键“合并已有 MD/JSON”即可 0 额度重生成精准文字层。</html:p>
+      </html:div>
      </html:section>
      <html:section id="pocr-page-speed" data-settings-page="speed" class="pocr-page" hidden="hidden" aria-labelledby="pocr-title-speed">
       <html:header class="pocr-page-title"><html:h2 id="pocr-title-speed">识别速度与提醒</html:h2><html:p>控制同时发送多少任务。云端排队时间取决于服务状态，增加并行数不保证固定提速。</html:p></html:header>

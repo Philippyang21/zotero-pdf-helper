@@ -42,12 +42,7 @@
    <html:div><html:button id="open-md">打开 Markdown</html:button><html:button id="open-json">打开 JSON</html:button><html:button id="sidecars">打开 MD/JSON 目录</html:button><html:button id="archive">查看存档条目</html:button><html:button id="organize">按当前设置收纳 MD/JSON</html:button><html:button id="bind">填写已提交任务 ID</html:button><html:button id="folder">打开全部记录</html:button></html:div>
    <html:p id="detail">选择任务查看结果与备份。收纳不会重新 OCR 或转换 PDF。</html:p>
   </html:section>
-  <html:section class="card"><html:h2 id="quota-status">账户额度：未接入查询</html:h2>
-   <html:p id="usage"></html:p>
-   <html:p class="muted">公开 API 文档中尚未找到可核验的账户用量查询接口。插件不以每日上限减去本地记录来推算账户余额，也不读取浏览器登录凭证。</html:p>
-   <html:button id="quota">打开 PaddleOCR 官方页面</html:button><html:button id="quota-rules">查看官方配额规则</html:button>
-  </html:section>
-  <html:p class="muted">云端返回页数时显示真实识别进度；未返回时显示等待状态，不估算百分比。识别到 100% 后仍需下载并生成 PDF。取消不会退回服务端已处理的额度；恢复会复用原任务。合并已有结果始终在本机完成。</html:p>
+  <html:p class="muted">云端返回页数时显示真实识别进度；未返回时显示等待状态，不估算百分比。识别到 100% 后仍需下载并生成 PDF。恢复会复用原任务；合并已有结果始终在本机完成。</html:p>
  </html:main>
  <script src="chrome://paddleocrrepair/content/progress.js" />
  <script src="chrome://paddleocrrepair/content/status.js" />
