@@ -3,7 +3,7 @@
 [![Zotero](https://img.shields.io/badge/Zotero-7%20%7C%208%20%7C%209%20%7C%2010.0.x-cc2936?style=flat-square&logo=zotero&logoColor=white)](https://www.zotero.org/)
 [![Using Zotero Plugin Template](https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github)](https://github.com/windingwind/zotero-plugin-template)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.20-blue?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/releases)
+[![Version](https://img.shields.io/badge/version-0.1.23-blue?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/Philippyang21/zotero-pdf-helper?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/stargazers)
 [![GitHub Downloads](https://img.shields.io/github/downloads/Philippyang21/zotero-pdf-helper/total?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/releases)
 
@@ -16,7 +16,7 @@ PDF OCR Helper依托paddleocr，为 Zotero 中的图片型 PDF 添加可搜索�
 
 > **下载与更新**：正式安装包见 [Releases](https://github.com/Philippyang21/zotero-pdf-helper/releases)。本地测试包可从文件覆盖安装。
 
-> **0.1.20 更新**：新增本地部署接入，优化设置菜单，删除保存按钮，修改后自动保存。[本地接入教程](#接入本地部署的-pp-structurev3) · [更新说明](docs/CHANGELOG-0.1.20.md)。
+> **0.1.23 更新**：新增 PaddleOCR-VL-1.8（云端 + 本机双方式，支持 Docker vLLM 一键启停与显存自动释放）、VL-1.8 逐行/逐字选区双引擎（本机神经网络行检测支持 GPU 优先加速）与设置页快捷预设。[VL-1.8 本地部署与配置指南](#接入本地部署的-paddleocr-vl-18) · [更新说明](docs/CHANGELOG-0.1.23.md)。
 
 > **Markdown 全局同步**：在“高亮与复制”中开启一个开关，即可按标题自动匹配所有文献条目下的 PDF 和 MD，无需逐条设置。[使用说明](docs/CHANGELOG-0.1.18.md)。
 
@@ -27,6 +27,7 @@ PDF OCR Helper依托paddleocr，为 Zotero 中的图片型 PDF 添加可搜索�
 - [安装](#安装)
 - [使用](#使用)
   - [接入本地部署的 PP-StructureV3](#接入本地部署的-pp-structurev3)
+  - [接入本地部署的 PaddleOCR-VL-1.8](#接入本地部署的-paddleocr-vl-18)
 - [数据与隐私](#数据与隐私)
 - [致谢与许可证](#致谢与许可证)
 
@@ -156,6 +157,64 @@ python -c "import sys, paddle, pypdfium2; from paddleocr import PPStructureV3; p
 - **CUDA GPU 不可用**：先选 **自动** 或 **CPU**；需要 GPU 时，按官方说明检查驱动和 PaddlePaddle GPU 版。
 - **首次加载卡住或内存不足**：查看任务错误信息；纯文字材料可关闭公式识别，减少同时加载的模型。CPU 识别较慢，可先用少量页面试运行。
 - **离线时提示下载模型**：检查缓存根目录，并在相同环境和选项下提前完成一次模型加载；仅复制某一个权重文件通常不足以运行整条产线。
+
+### 接入本地部署的 PaddleOCR-VL-1.8
+
+本地部署 VL-1.8 与 `PP-StructureV3` 各自独立保存配置，可以同时保留部署目录按书切换。普通现代印刷文献用 V3 速度快；古籍、复杂多栏排版、跨页长表、图表和印章更适合用 VL-1.8。
+
+本地跑 VL-1.8 建议拆成两部分：**一个本机 Python 环境**（切分版面与对接插件）+ **一个 Docker vLLM 加速容器**（高速跑 0.9B 视觉大模型，比原生直跑快数十倍）。路径建议使用纯英文目录（例如 `E:\AI\paddleocr-vl`）。
+
+#### 1. 准备本地 Python 环境
+创建独立虚拟环境（推荐 Python 3.12），按 [PaddleOCR 官方文档](https://www.paddleocr.ai/) 安装 PaddlePaddle、`paddleocr>=3.8.0` 及 `pypdfium2`，并在该环境中验证：
+
+```bash
+python -c "import sys, paddle, pypdfium2; from paddleocr import PaddleOCRVL; print(sys.executable); print('Paddle:', paddle.__version__)"
+```
+
+#### 2. 启动 Docker vLLM 加速服务（Windows + NVIDIA 显卡）
+1. 以管理员运行 PowerShell 执行 `wsl --install` 开启 WSL2，重启初始化 Ubuntu 后用 `nvidia-smi` 确认显卡直通。
+2. 安装 Docker Desktop（保持 `Use WSL 2 instead of Hyper-V` 并开启 WSL Integration）。
+3. 在部署根目录放置 `start_vllm_server.cmd` 与 `stop_vllm_server.cmd`，插件会自动识别并支持在设置页一键启停与退出释放显存。
+
+`start_vllm_server.cmd`（按 8GB 显存调优，路径替换为本机实际模型目录）：
+
+```bat
+@echo off
+setlocal
+docker rm -f paddleocr-vl-vllm >nul 2>&1
+docker run --rm --name paddleocr-vl-vllm --gpus "device=0" -p 8118:8118 ^
+  -v "E:\AI\paddleocr-vl\models\official_models\PaddleOCR-VL-1.8:/model:ro" ^
+  ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-genai-vllm-server:paddleocr3.8-nvidia-gpu-vllm0.19.0 ^
+  vllm serve /model --served-model-name PaddleOCR-VL-1.8-0.9B ^
+  --trust-remote-code --gpu-memory-utilization 0.60 ^
+  --max-model-len 16384 --max-num-batched-tokens 4096 --max-num-seqs 16 ^
+  --no-enable-prefix-caching --mm-processor-cache-gb 0 ^
+  --host 0.0.0.0 --port 8118
+```
+
+`stop_vllm_server.cmd`：
+
+```bat
+@echo off
+docker rm -f paddleocr-vl-vllm
+```
+
+8GB 显存建议保持 `--gpu-memory-utilization 0.60`（为 vLLM 预留约 4.8 GB，同时给 Windows 桌面和 GPU 行框检测留出约 1.5 GB 余量）；12GB 及以上显存可按需调至 `0.65–0.75`。首次启动冷加载约 1–2 分钟，运行 `curl -fsS http://127.0.0.1:8118/v1/models` 看到 `PaddleOCR-VL-1.8-0.9B` 即就绪。未安装 Docker 时也可在插件中改选“本机 Python 原生直跑”，但速度较慢。
+
+#### 3. 插件中 VL-1.8 的推荐配置
+打开 **Zotero 设置 → PDF OCR Helper → OCR 与 PDF → 账号与模型**，启用本机识别并切到 `PaddleOCR-VL-1.8`：
+
+| 设置项 | 建议配置 | 说明 |
+| --- | --- | --- |
+| 快捷场景预设 | 默认选 **通用中文扫描书** | 拍歪书页选“歪斜 / 翻拍文档”；带统计图或红章的文献选“含图表与印章的学术文献”。 |
+| VL-1.8 部署目录 | 选中根目录（如 `E:\AI\paddleocr-vl`） | 自动定位 Python、离线模型目录与启停脚本。 |
+| 运行设备（切分版面） | 8GB 显存选 **CPU**；12GB+ 选 **自动** | 8GB 显卡把轻量版面切分放在 CPU 上，把显存完整留给 Docker vLLM。 |
+| 加速推理方式 / 地址 | **vLLM 加速服务** / `http://127.0.0.1:8118/v1` | 与脚本端口保持一致。 |
+| 同时识别的区域数量（并发数） | 8GB 显存填 **4–6**（爆显存降为 2）；16GB+ 可填 8–16 | 控制 vLLM 并行识别段落块的数量。 |
+| 识别前自动启动 / 退出自动停止 | 建议 **全部开启** | 需先打开 Docker Desktop；退出 Zotero 或切回 V3 显卡识别时自动回收显存。 |
+| 文字层逐字选区（VL-1.8 专用） | 已配本机环境选 **本机神经网络行检测**；纯云端选 **智能像素行对齐** | 神经网络行检测支持 GPU 自动加速（约 0.14 秒/页）与 OOM 自动退回 CPU，选字最准；像素对齐零额外模型。 |
+
+折叠区「高级与微调参数」通常保持默认即可；字迹极小的古籍夹注可调高“单页渲染清晰度上限”（默认 `2000`），第 5 组高风险整页旋转/曲面展平建议始终保持关闭以免改变页面坐标。
 
 ### 整理高亮与复制文字
 
