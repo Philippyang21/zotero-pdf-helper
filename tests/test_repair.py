@@ -205,6 +205,30 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(len(normalized),4)
         self.assertEqual(normalized[0]['lines'][0]['text'],'中文测试 学术文献')
 
+    def test_vl18_block_quad_seal_chart_and_image_ocr_adapter(self):
+        vl_pages=[{
+            'width':1000,'height':1400,'page_index':0,
+            'model_settings':{'use_ocr_for_image_block':False},
+            'parsing_res_list':[
+                {'block_label':'doc_title','block_content':'标题文字','block_bbox':[100,100,500,150],
+                 'block_quad':[[100,102],[500,98],[501,148],[101,152]]},
+                {'block_label':'seal','block_content':'测试公章','block_bbox':[600,100,760,220]},
+                {'block_label':'chart','block_content':'<table><tr><td>A</td><td>1</td></tr></table>','block_bbox':[100,300,500,500],
+                 'block_polygon_points':[[100,300],[300,295],[500,300],[500,500],[100,500]]},
+                {'block_label':'image','block_content':'ignored unless enabled','block_bbox':[100,600,400,800]},
+            ],
+        }]
+        normalized,warnings=normalize(vl_pages,1,'标题文字 测试公章 A 1')
+        self.assertEqual([l['text'] for l in normalized[0]['lines']],['标题文字','测试公章','A  1'])
+        self.assertEqual(normalized[0]['lines'][0]['quad'],[[100,102],[500,98],[501,148],[101,152]])
+        # 5-point polygon falls back cleanly to block_bbox.
+        self.assertEqual(normalized[0]['lines'][2]['quad'],[[100,300],[500,300],[500,500],[100,500]])
+        self.assertTrue(any('块级定位' in w for w in warnings))
+        # When use_ocr_for_image_block is True, recognized image block text is included.
+        vl_pages[0]['model_settings']['use_ocr_for_image_block']=True
+        normalized_img,_=normalize(vl_pages,1,'标题文字 测试公章 A 1 ignored unless enabled')
+        self.assertEqual(len(normalized_img[0]['lines']),4)
+
     def test_legacy_paddle_result_uses_explicit_pdf_render_scale(self):
         legacy=copy.deepcopy(FakeAPI.records)
         for page in legacy[0]['result']['layoutParsingResults']:
@@ -368,6 +392,162 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(len(api.results(api.status('official-shape'))),1)
         self.assertEqual(len(calls),3)
         api.close()
+
+    def _make_scan_pdf(self, target, draw_fn, width=600, height=840):
+        # Render drawn shapes/text to a raster image and re-embed as a pure scan PDF.
+        with fitz.open() as src:
+            p = src.new_page(width=width, height=height)
+            p.insert_font(fontname='TestCJK', fontbuffer=fitz.Font('cjk').buffer)
+            draw_fn(p)
+            pm = p.get_pixmap(dpi=144)
+        with fitz.open() as scan:
+            p = scan.new_page(width=width, height=height)
+            p.insert_image(p.rect, stream=pm.tobytes('png'))
+            scan.save(target)
+
+    def test_vl18_pixel_alignment_splits_multiline_indent_short_tail_and_table(self):
+        scan_pdf = self.root / 'vl-scan.pdf'
+        l1 = '第一行缩进中文测试文本段落演示'
+        l2 = '第二行顶格完整长度中文测试段落内容演示文本'
+        l3 = '末行短尾。'
+        def draw(p):
+            p.insert_text((90, 120), l1, fontsize=16, fontname='TestCJK', color=(0, 0, 0))
+            p.insert_text((60, 152), l2, fontsize=16, fontname='TestCJK', color=(0, 0, 0))
+            p.insert_text((60, 184), l3, fontsize=16, fontname='TestCJK', color=(0, 0, 0))
+            # Draw a 3x3 bordered table at (60, 260, 510, 380)
+            for r in range(4):
+                y = 260 + r * 40
+                p.draw_line((60, y), (510, y), color=(0, 0, 0), width=1.2)
+            for c in range(4):
+                x = 60 + c * 150
+                p.draw_line((x, 260), (x, 380), color=(0, 0, 0), width=1.2)
+            cells = [['模型', '精度', '备注'], ['V3', '高', '行级'], ['VL18', '优', '块级']]
+            for r, row in enumerate(cells):
+                for c, txt in enumerate(row):
+                    p.insert_text((72 + c * 150, 286 + r * 40), txt, fontsize=14, fontname='TestCJK', color=(0, 0, 0))
+        self._make_scan_pdf(scan_pdf, draw)
+
+        vl_raw = [{
+            'width': 1200, 'height': 1680, 'page_index': 0,
+            'parsing_res_list': [
+                {'block_label': 'text', 'block_content': l1 + l2 + l3, 'block_bbox': [110, 195, 860, 395]},
+                {'block_label': 'table',
+                 'block_content': '<table><tr><td>模型</td><td>精度</td><td>备注</td></tr><tr><td>V3</td><td>高</td><td>行级</td></tr><tr><td>VL18</td><td>优</td><td>块级</td></tr></table>',
+                 'block_bbox': [120, 520, 1020, 760]},
+            ],
+        }]
+        out_pixel = self.root / 'vl-pixel.pdf'
+        res_pixel = generate(scan_pdf, vl_raw, l1 + l2 + l3, out_pixel, align_mode='pixel')
+        self.assertEqual(res_pixel['inserted'], 12)  # 3 paragraph lines + 9 table cells
+        self.assertFalse(any('块级定位' in w for w in res_pixel['warnings']))
+
+        with fitz.open(scan_pdf) as before, fitz.open(out_pixel) as after:
+            self.assertEqual(before[0].get_pixmap().samples, after[0].get_pixmap().samples)
+            r1 = after[0].search_for('缩进中文')
+            r2 = after[0].search_for('第二行顶格')
+            r3 = after[0].search_for('末行短尾')
+            self.assertTrue(r1 and r2 and r3)
+            # Distinct vertical bands in reading order
+            self.assertLess(r1[0].y1, r2[0].y0 + 4)
+            self.assertLess(r2[0].y1, r3[0].y0 + 4)
+            # First line starts indented right of line 2; short tail ends left of full line 2
+            line1_start = after[0].search_for('第一行')[0]
+            line2_end = after[0].search_for('演示文本')[0]
+            self.assertGreater(line1_start.x0, r2[0].x0 + 12)
+            self.assertLess(r3[0].x1, line2_end.x1 - 80)
+            # Table cells occupy distinct row/column positions
+            c_v3 = after[0].search_for('V3')[0]
+            c_vl = after[0].search_for('VL18')[0]
+            c_note = after[0].search_for('块级')[0]
+            self.assertLess(c_v3.y1, c_vl.y0 + 6)
+            self.assertGreater(c_note.x0, c_vl.x1 + 50)
+
+        out_off = self.root / 'vl-off.pdf'
+        res_off = generate(scan_pdf, vl_raw, l1 + l2 + l3, out_off, align_mode='off')
+        self.assertEqual(res_off['inserted'], 2)
+
+    def test_vl18_vertical_classical_chinese_and_dark_background_fallback(self):
+        scan_pdf = self.root / 'vl-vertical.pdf'
+        cols = ['天地玄黄宇宙洪荒', '日月盈昃辰宿列张', '寒来暑往秋收冬藏']
+        def draw(p):
+            # 3 classical vertical columns ordered right-to-left with clear column spacing
+            xs = [460, 405, 350]
+            for cx, col in zip(xs, cols):
+                for idx, ch in enumerate(col):
+                    p.insert_text((cx, 100 + idx * 24), ch, fontsize=18, fontname='TestCJK', color=(0, 0, 0))
+            # Solid dark noisy block to exercise geometric line-wrap fallback
+            p.draw_rect(fitz.Rect(60, 420, 460, 520), color=(0.1, 0.1, 0.1), fill=(0.1, 0.1, 0.1))
+        self._make_scan_pdf(scan_pdf, draw)
+
+        fallback_text = '这是一段在极暗底纹上需要几何折行兜底的中文段落文字内容演示。' * 2
+        vl_raw = [{
+            'width': 1200, 'height': 1680, 'page_index': 0,
+            'parsing_res_list': [
+                {'block_label': 'text', 'block_content': ''.join(cols), 'block_bbox': [680, 155, 975, 600]},
+                {'block_label': 'text', 'block_content': fallback_text, 'block_bbox': [120, 840, 920, 1040]},
+            ],
+        }]
+        out_pdf = self.root / 'vl-vertical-out.pdf'
+        res = generate(scan_pdf, vl_raw, ''.join(cols) + fallback_text, out_pdf, align_mode='pixel')
+        self.assertGreaterEqual(res['inserted'], 5)  # 3 vertical columns + >=2 fallback lines
+        with fitz.open(out_pdf) as doc:
+            extracted = doc[0].get_text()
+            self.assertIn('天地玄黄', extracted)
+            self.assertIn('寒来暑往', extracted)
+            self.assertIn('几何折行', extracted)
+            # First column (rightmost) sits right of third column (leftmost)
+            r_first = doc[0].search_for('天地')[0]
+            r_third = doc[0].search_for('寒来')[0]
+            self.assertGreater(r_first.x0, r_third.x1)
+
+    def test_vl18_det_alignment_and_graceful_fallback_in_engine(self):
+        scan_pdf = self.root / 'vl-det.pdf'
+        def draw(p):
+            p.insert_text((60, 120), '神经行检测试第一行', fontsize=16, fontname='TestCJK', color=(0, 0, 0))
+            p.insert_text((60, 160), '神经行检测试第二行', fontsize=16, fontname='TestCJK', color=(0, 0, 0))
+        self._make_scan_pdf(scan_pdf, draw)
+
+        vl_raw = [{
+            'width': 1200, 'height': 1680, 'page_index': 0,
+            'parsing_res_list': [
+                {'block_label': 'text', 'block_content': '神经行检测试第一行神经行检测试第二行', 'block_bbox': [100, 190, 620, 360]},
+            ],
+        }]
+        det_pages = {'pages': [{
+            'index': 0, 'width': 600, 'height': 840,
+            'polys': [
+                [[58, 104], [220, 104], [220, 124], [58, 124]],
+                [[58, 144], [220, 144], [220, 164], [58, 164]],
+            ],
+        }]}
+        out_det = self.root / 'vl-det-out.pdf'
+        res_det = generate(scan_pdf, vl_raw, '神经行检测试第一行神经行检测试第二行', out_det,
+                           align_mode='det', det_pages=det_pages)
+        self.assertEqual(res_det['inserted'], 2)
+        with fitz.open(out_det) as doc:
+            h1 = doc[0].search_for('第一行')[0]
+            h2 = doc[0].search_for('第二行')[0]
+            self.assertLess(h1.y1, h2.y0)
+
+        # Engine with vlAlignMode='det' and no local PaddleOCR falls back cleanly to pixel without failing.
+        json_path = self.root / 'vl-det.json'
+        md_path = self.root / 'vl-det.md'
+        atomic_json(json_path, vl_raw)
+        md_path.write_text('神经行检测试第一行神经行检测试第二行', encoding='utf8')
+        e = self.engine()
+        e.configure({'vlAlignMode': 'det'})
+        job = e.create(dict(mode='merge', pdf=str(scan_pdf), json=str(json_path), md=str(md_path)))
+        done = self.wait(e, job['id'])
+        self.assertEqual(done['state'], 'ready')
+        self.assertEqual(done['report']['inserted'], 2)
+        self.assertTrue(any('自动回退为像素投影' in w for w in done['report']['warnings']))
+        # Changing vlAlignMode creates a new local merge regeneration without API submission.
+        e.configure({'vlAlignMode': 'off'})
+        job_off = e.create(dict(mode='merge', pdf=str(scan_pdf), json=str(json_path), md=str(md_path)))
+        self.assertNotEqual(job_off['id'], job['id'])
+        done_off = self.wait(e, job_off['id'])
+        self.assertEqual(done_off['report']['inserted'], 1)
+        self.assertEqual(FakeAPI.submissions, 0)
 
 
 if __name__=='__main__':

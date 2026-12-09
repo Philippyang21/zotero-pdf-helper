@@ -161,7 +161,7 @@ class RemoteTests(unittest.TestCase):
             e=self.engine(api)
             # Separate cache keys allow two different PDF tasks to run together.
             one=self.queued(e,1)
-            two=self.queued(e,1,'PaddleOCR-VL-1.6')
+            two=self.queued(e,1,'PaddleOCR-VL-1.8')
             gate=threading.Event()
             entered=threading.Event()
             original=api.status
