@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "published": false,
   "addonId": "paddleocr-pdf-repair@local.tools",
-  "latestVersion": "0.1.20",
+  "latestVersion": "0.1.23",
   "minZoteroVersion": "7.0",
   "maxZoteroVersion": "10.0.*",
-  "releaseNotes": "新增本地部署接入，优化设置菜单，删除保存按钮并改为自动保存；README 补充接入教程。",
-  "releaseUrl": "https://github.com/Philippyang21/zotero-pdf-helper/releases/tag/v0.1.20"
+  "releaseNotes": "新增 PaddleOCR-VL-1.8 云端与本机双方式接入（支持 Docker vLLM 一键启停与显存释放）、VL-1.8 文字层逐字选区双引擎（含 GPU 优先加速行检测）、设置页通俗化重构与快捷预设，移除无效账户额度卡片。",
+  "releaseUrl": "https://github.com/Philippyang21/zotero-pdf-helper/releases/tag/v0.1.23"
 }
