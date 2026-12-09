@@ -16,6 +16,7 @@ var PDFRepair = class {
     this.state = {jobs:[],usage:{}};
     this.credentialHost = 'chrome://paddleocrrepair';
     this.credentialRealm = 'PaddleOCR API';
+    this.vlCredentialRealm = 'PaddleOCR VL Backend API';
     this.data = PathUtils.join(Zotero.Profile.dir,'paddleocr-pdf-repair');
     this.descriptor = PathUtils.join(this.data,'connection.json');
   }
@@ -92,7 +93,7 @@ var PDFRepair = class {
       popup.appendChild(node); nodes.push(node); return node;
     };
     const sep = doc.createXULElement('menuseparator'); popup.appendChild(sep); nodes.push(sep);
-    menu('本机 PP-StructureV3 识别并替换为可检索 PDF',()=>this.submitSelected(win,'local'));
+    menu('本机识别并替换为可检索 PDF',()=>this.submitSelected(win,'local'));
     menu('云端识别并替换为可检索 PDF',()=>this.submitSelected(win,'ocr'));
     menu('合并已有 MD/JSON，生成可检索 PDF',()=>this.submitSelected(win,'merge'));
     menu('识别版权页并补全文献条目',()=>this.copyrightSelected(win));
@@ -125,6 +126,20 @@ var PDFRepair = class {
     if (value) {
       const login=Cc['@mozilla.org/login-manager/loginInfo;1'].createInstance(Ci.nsILoginInfo);
       login.init(this.credentialHost,null,this.credentialRealm,'paddleocr',value,'','');
+      await Services.logins.addLoginAsync(login);
+    }
+  }
+  async vlApiKey() {
+    if (typeof Services==='undefined' || !Services.logins) return '';
+    const logins=Services.logins.findLogins(this.credentialHost,null,this.vlCredentialRealm);
+    return logins[0]?.password || '';
+  }
+  async saveVLApiKey(value) {
+    const old=Services.logins.findLogins(this.credentialHost,null,this.vlCredentialRealm);
+    for (const login of old) Services.logins.removeLogin(login);
+    if (value) {
+      const login=Cc['@mozilla.org/login-manager/loginInfo;1'].createInstance(Ci.nsILoginInfo);
+      login.init(this.credentialHost,null,this.vlCredentialRealm,'paddleocr-vl',value,'','');
       await Services.logins.addLoginAsync(login);
     }
   }
@@ -306,16 +321,38 @@ var PDFRepair = class {
     await IOUtils.writeUTF8(PathUtils.join(folder,'.complete'),'ready');
     return launcher;
   }
+  localModel() {
+    const model=this.pref('localModel');
+    return model==='PaddleOCR-VL-1.8' ? 'PaddleOCR-VL-1.8' : 'PP-StructureV3';
+  }
+  cloudModel() {
+    const model=this.pref('model');
+    if (['PaddleOCR-VL','PaddleOCR-VL-1.5','PaddleOCR-VL-1.6','PaddleOCR-VL-1.8'].includes(model)) return 'PaddleOCR-VL-1.8';
+    return 'PP-StructureV3';
+  }
   localOptions() {
-    const keys=['localPython','localDevice','localCache','localConfig','localFormula'];
+    const keys=[
+      'localModel','localPython','localDevice','localCache','localConfig','localFormula',
+      'localVLPython','localVLDevice','localVLCache','localVLConfig',
+      'localVLBackend','localVLServerURL','localVLApiModelName','localVLMaxConcurrency',
+      'localVLStartScript','localVLStopScript','localVLAutoStartService','localVLAutoStopService','localVLUseQueues',
+      'localVLUseLayoutDetection','localVLUseLayoutDeform','localVLUseChartRecognition','localVLUseSealRecognition',
+      'localVLUseOcrForImageBlock','localVLMergeLayoutBlocks','localVLFormatBlockContent','localVLPromptLabel',
+      'localVLRestructurePages','localVLMergeTables','localVLRelevelTitles','localVLConcatenatePages',
+      'localVLUseDocOrientation','localVLUseDocUnwarping',
+      'localVLLayoutThreshold','localVLLayoutNMS','localVLLayoutUnclipRatio','localVLLayoutMergeMode','localVLLayoutShapeMode',
+      'localVLLayoutDeformConfThresh','localVLLayoutDeformMinRoll','localVLLayoutDeformMinShear','localVLLayoutDeformMinKeystone',
+      'localVLMarkdownIgnoreLabels','localVLTemperature','localVLTopP','localVLRepetitionPenalty',
+      'localVLMaxNewTokens','localVLMinPixels','localVLMaxPixels','localVLMaxImageEdge'
+    ];
     return Object.fromEntries(keys.map(key=>[key,this.pref(key)]));
   }
   async configure() {
     const settings={};
-    for (const key of ['baseURL','concurrency','partConcurrency','dailyThreshold','autoReplace','sidecars','legacyPDFScale']) settings[key]=this.pref(key);
+    for (const key of ['baseURL','concurrency','partConcurrency','dailyThreshold','autoReplace','sidecars','legacyPDFScale','vlAlignMode']) settings[key]=this.pref(key);
     settings.backupDir=this.pref('backupDir') || PathUtils.join(this.data,'backups');
     // Always configure both local and cloud backends; per-job mode decides which is used.
-    Object.assign(settings,this.localOptions(),{localKeepModel:this.pref('localKeepModel')});
+    Object.assign(settings,this.localOptions(),{localKeepModel:this.pref('localKeepModel'),vlApiKey:await this.vlApiKey()});
     settings.token=await this.token();
     await this.request('POST','/configure',settings);
   }
@@ -490,14 +527,26 @@ var PDFRepair = class {
       const pair=await this.matching(item,pdf,win,mode==='merge',info.sha256);
       if (pair===false) continue;
       const selectedMode=pair ? 'merge' : mode;
+      const activeLocalModel=this.localModel();
+      const activeCloudModel=this.cloudModel();
       if (selectedMode==='ocr' && !await this.token()) throw new Error('请先在 Zotero 设置 → PDF OCR Helper 中保存 AI Studio Access Token');
-      if (selectedMode==='local' && !this.pref('localPython')) throw new Error('请先在 Zotero 设置 → PDF OCR Helper 中配置本机 PaddleOCR 部署目录或 Python 路径');
-      this.notify((selectedMode==='ocr' ? '预计提交云端 OCR：' : selectedMode==='local' ? '使用本机 PP-StructureV3 识别：' : '复用 MD/JSON，本次 OCR 页数为 0；PDF 共 ')+info.pages+' 页');
+      if (selectedMode==='local') {
+        if (!this.pref('localEnabled')) throw new Error('本机识别已关闭；请在 Zotero 设置 → PDF OCR Helper → 账号与模型 中启用本机识别');
+        if (activeLocalModel==='PaddleOCR-VL-1.8') {
+          if (!this.pref('localVLPython')) throw new Error('请先在 Zotero 设置 → PDF OCR Helper 中配置本机 PaddleOCR-VL-1.8 部署目录或 Python 路径');
+          if ((this.pref('localVLBackend')||'native')!=='native' && !String(this.pref('localVLServerURL')||'').trim())
+            throw new Error('已选择外部 VLM 推理后端，请先在设置中填写加速服务地址（例如 http://127.0.0.1:8118/v1）');
+        } else if (!this.pref('localPython')) {
+          throw new Error('请先在 Zotero 设置 → PDF OCR Helper 中配置本机 PP-StructureV3 部署目录或 Python 路径');
+        }
+      }
+      this.notify((selectedMode==='ocr' ? '预计提交云端 OCR（'+activeCloudModel+'）：' : selectedMode==='local' ? '使用本机 '+activeLocalModel+' 识别：' : '复用 MD/JSON，本次 OCR 页数为 0；PDF 共 ')+info.pages+' 页');
       // Yield before the submission request so the estimate is visible first.
       await Zotero.Promise.delay(150);
       const job=await this.request('POST','/jobs',{mode:selectedMode,pdf,...(pair||{}),
-        ...(selectedMode==='local' ? this.localOptions() : {}),
-        model:this.pref('model'),attachment:{id:item.id,key:item.key,libraryID:item.libraryID},parent:item.parentID},120000);
+        ...(selectedMode==='local' ? {...this.localOptions(),vlApiKey:await this.vlApiKey()} : {}),
+        model:selectedMode==='local' ? activeLocalModel : activeCloudModel,
+        attachment:{id:item.id,key:item.key,libraryID:item.libraryID},parent:item.parentID},120000);
       this.pending=true;
       this.focusJobID=job.id;
       this.finalizeErrors.delete(job.id);
