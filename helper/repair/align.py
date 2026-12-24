@@ -419,19 +419,71 @@ def _median(vals):
     return float(s[m]) if len(s) % 2 else (s[m - 1] + s[m]) * 0.5
 
 
-def _detect_vertical(text, cw, ch, h_bands, v_bands):
+def _horizontal_rule_rows(row_ink, cw, ch):
+    """Identify thin horizontal border/ruling lines spanning most of the block width."""
+    if cw < 40:
+        return set()
+    rule_thresh = max(6, int(cw * 0.72))
+    max_thick = max(6, int(ch * 0.04))
+    rule_rows = set()
+    in_run = False
+    start = 0
+    for y, val in enumerate(row_ink):
+        if val >= rule_thresh:
+            if not in_run:
+                start = y
+                in_run = True
+        else:
+            if in_run:
+                if (y - start) <= max_thick:
+                    rule_rows.update(range(start, y))
+                in_run = False
+    if in_run and (len(row_ink) - start) <= max_thick:
+        rule_rows.update(range(start, len(row_ink)))
+    return rule_rows
+
+
+def _filter_vertical_rules(v_bands, mask, cw, ch):
+    """Drop thin tall vertical divider lines (e.g. classical 乌丝栏) from column bands."""
+    if len(v_bands) < 2 or ch < 40:
+        return v_bands
+    widths = sorted(b[1] - b[0] for b in v_bands)
+    # Use upper quartile (NOT median) because N columns with N+1 dividers have more dividers than columns.
+    ref_w = widths[int(len(widths) * 0.75)]
+    max_rule_w = max(5, int(ref_w * 0.38))
+    max_abs_w = max(6, int(ch * 0.04))
+    kept = []
+    for cx0, cx1 in v_bands:
+        bw = cx1 - cx0
+        if bw <= max_rule_w and bw <= max_abs_w:
+            filled_rows = sum(1 for y in range(ch) if 1 in mask[y * cw + cx0 : y * cw + cx1])
+            if filled_rows >= ch * 0.65:
+                continue
+        kept.append([cx0, cx1])
+    return kept if kept else v_bands
+
+
+def _detect_vertical(text, cw, ch, h_bands, v_bands, *, force_vertical=False):
     """Conservatively decide whether a block is vertical classical Chinese text."""
-    if not _is_cjk_dominant(text):
-        return False
     compact_len = len(re.sub(r'\s+', '', text))
     if compact_len < 2:
         return False
+    if force_vertical:
+        return True
+    if not _is_cjk_dominant(text):
+        return False
 
-    # Case 1: Single tall vertical column
-    if ch > cw * 1.65 and len(v_bands) == 1 and compact_len >= 3:
-        vb_w = v_bands[0][1] - v_bands[0][0]
-        if vb_w <= ch / max(2.0, compact_len * 0.45):
-            return True
+    # Case 1: Single tall vertical column (also tolerate 2-band split radicals)
+    if ch > cw * 1.65 and compact_len >= 2:
+        if len(v_bands) == 1:
+            vb_w = v_bands[0][1] - v_bands[0][0]
+            if vb_w <= ch / max(1.6, compact_len * 0.45):
+                return True
+        elif len(v_bands) == 2 and ch > cw * 1.8:
+            total_w = v_bands[-1][1] - v_bands[0][0]
+            gap = v_bands[1][0] - v_bands[0][1]
+            if total_w <= ch / max(1.6, compact_len * 0.45) and gap <= cw * 0.25:
+                return True
 
     # Case 2: Multiple vertical columns where inter-column gaps clearly exceed inter-row gaps
     if len(v_bands) >= 2:
@@ -441,22 +493,24 @@ def _detect_vertical(text, cw, ch, h_bands, v_bands):
         med_hg = _median(h_gaps)
         if len(h_bands) <= 1 and ch > cw * 0.6:
             return True
-        if med_vg >= 3 and (not h_gaps or med_vg > med_hg * 1.35):
-            v_widths = [b[1] - b[0] for b in v_bands]
-            med_vw = _median(v_widths)
-            if med_vw > 0 and ch / med_vw >= 2.2:
+        v_widths = [b[1] - b[0] for b in v_bands]
+        med_vw = _median(v_widths)
+        if med_vg >= 3 and med_vw > 0:
+            if (not h_gaps or med_vg > med_hg * 1.35) and ch / med_vw >= 2.2:
+                return True
+            if (not h_gaps or med_vg >= med_hg * 1.15) and ch / med_vw >= 3.0:
                 return True
     return False
 
 
-def _align_block_pixel(text, q, pixmap_info, page_w, page_h):
+def _align_block_pixel(text, q, pixmap_info, page_w, page_h, *, force_vertical=False):
     """Align a single text block using PyMuPDF grayscale ink projection, with geometric fallback."""
     bw, bh = _quad_size(q)
     bx0, by0, bx1, by1 = _quad_bbox(q)
 
     # Handle explicit newlines if present
     explicit = [s.strip() for s in text.splitlines() if s.strip()]
-    if len(explicit) > 1:
+    if len(explicit) > 1 and not force_vertical:
         # Process each explicit paragraph/line if block has explicit breaks
         joined_fallback = []
         if pixmap_info is None:
@@ -467,24 +521,38 @@ def _align_block_pixel(text, q, pixmap_info, page_w, page_h):
                 joined_fallback.extend(_geometric_split(part, sq, sw, sh))
             return joined_fallback
 
+    fallback_vertical = force_vertical or (
+        bh > bw * 1.65 and _is_cjk_dominant(text) and len(re.sub(r'\s+', '', text)) >= 2
+    )
     if pixmap_info is None:
-        return _geometric_split(text, q, bw, bh)
+        return _geometric_split(text, q, bw, bh, vertical=fallback_vertical)
 
     samples, pm_w, pm_h = pixmap_info
     sx = pm_w / page_w
     sy = pm_h / page_h
     cropped = _crop_gray_mask(samples, pm_w, pm_h, bx0 * sx, by0 * sy, bx1 * sx, by1 * sy)
     if cropped is None:
-        return _geometric_split(text, q, bw, bh)
+        return _geometric_split(text, q, bw, bh, vertical=fallback_vertical)
 
     mask, cw, ch, ix0, iy0 = cropped
     row_ink = [mask[y * cw : (y + 1) * cw].count(1) for y in range(ch)]
-    col_ink = [mask[x::cw].count(1) for x in range(cw)]
+    h_rule_rows = _horizontal_rule_rows(row_ink, cw, ch)
+    scan_mask = mask
+    if h_rule_rows and len(h_rule_rows) < ch * 0.3:
+        zero_row = bytes(cw)
+        buf = bytearray(mask)
+        for y in h_rule_rows:
+            buf[y * cw : (y + 1) * cw] = zero_row
+        scan_mask = bytes(buf)
+        row_ink = [0 if y in h_rule_rows else v for y, v in enumerate(row_ink)]
+    col_ink = [scan_mask[x::cw].count(1) for x in range(cw)]
     h_bands = _extract_bands(row_ink, cw)
-    v_bands = _extract_bands(col_ink, ch)
+    v_bands = _filter_vertical_rules(_extract_bands(col_ink, ch), mask, cw, ch)
 
-    if _detect_vertical(text, cw, ch, h_bands, v_bands):
+    if _detect_vertical(text, cw, ch, h_bands, v_bands, force_vertical=force_vertical):
         n_est = _estimate_line_count(text, bh, bw)
+        if len(v_bands) == 2 and ch > cw * 1.8 and n_est <= 1 and (v_bands[1][0] - v_bands[0][1]) <= cw * 0.25:
+            v_bands = [[v_bands[0][0], v_bands[-1][1]]]
         if not v_bands or (n_est >= 2 and len(v_bands) > max(4, n_est * 3)):
             return _geometric_split(text, q, bw, bh, vertical=True)
         # Classical Chinese vertical columns read right-to-left
@@ -494,12 +562,17 @@ def _align_block_pixel(text, q, pixmap_info, page_w, page_h):
         for idx, (cx0, cx1) in enumerate(ordered_cols):
             # Clamp vertical band padding without overlapping neighbors
             pad = max(1, int((cx1 - cx0) * 0.06))
-            lx0 = max(0, cx0 - pad)
-            lx1 = min(cw, cx1 + pad)
-            ty0, ty1 = _scan_span_bounds(mask, cw, ch, cx0, cx1, horizontal=False)
+            left_limit = ordered_cols[idx + 1][1] if idx + 1 < len(ordered_cols) else 0
+            right_limit = ordered_cols[idx - 1][0] if idx > 0 else cw
+            lx0 = max(left_limit, cx0 - pad)
+            lx1 = min(right_limit, cx1 + pad)
+            ty0, ty1 = _scan_span_bounds(scan_mask, cw, ch, cx0, cx1, horizontal=False)
             col_boxes.append((lx0 / cw, lx1 / cw, ty0 / ch, ty1 / ch))
             weights.append(max(1.0, float(ty1 - ty0)))
-        parts = _distribute_text(re.sub(r'\s*\n\s*', '', text), weights)
+        if len(explicit) > 1 and len(explicit) == len(col_boxes):
+            parts = explicit
+        else:
+            parts = _distribute_text(re.sub(r'\s*\n\s*', '', text), weights)
         out = []
         for part, (u0, u1, v0, v1) in zip(parts, col_boxes):
             if part:
@@ -530,7 +603,7 @@ def _align_block_pixel(text, q, pixmap_info, page_w, page_h):
         next_start = h_bands[idx + 1][0] if idx + 1 < len(h_bands) else ch
         ly0 = max(prev_end, ry0 - pad_y)
         ly1 = min(next_start, ry1 + pad_y)
-        lx0, lx1 = _scan_span_bounds(mask, cw, ch, ry0, ry1, horizontal=True)
+        lx0, lx1 = _scan_span_bounds(scan_mask, cw, ch, ry0, ry1, horizontal=True)
         # Full-width CJK punctuation sits in the left half of its 1-em advance box.
         if idx == len(h_bands) - 1 and ends_cjk_punct:
             lx1 = min(cw, lx1 + int(round(bh_line * 0.45)))
@@ -783,7 +856,7 @@ def _bbox_overlap_ratio(inner, outer):
     return inter / area
 
 
-def _align_block_det(text, q, det_page, page_w, page_h):
+def _align_block_det(text, q, det_page, page_w, page_h, *, force_vertical=False):
     """Match a block against precomputed neural TextDetection quads."""
     if not det_page:
         return None
@@ -818,11 +891,35 @@ def _align_block_det(text, q, det_page, page_w, page_h):
     if not matched:
         return None
 
-    # Determine whether matched boxes are vertical columns or horizontal lines
-    vertical_votes = sum(1 for _, sb in matched if (sb[3] - sb[1]) > (sb[2] - sb[0]) * 1.6)
-    is_vertical = vertical_votes > len(matched) * 0.5 and _is_cjk_dominant(text)
+    # Guard against det collapsing a multi-line/multi-column block into 1 unsplit box
+    if len(matched) == 1 and _bbox_overlap_ratio(matched[0][1], bb) >= 0.75:
+        compact_flat = re.sub(r'\s+', '', text)
+        if _estimate_line_count(compact_flat, bw, bh) >= 2 and _estimate_line_count(compact_flat, bh, bw) >= 2:
+            return None
+
+    # Determine whether matched boxes are vertical columns or horizontal lines (weighted by major-axis length)
+    v_score = sum((sb[3] - sb[1]) for _, sb in matched if (sb[3] - sb[1]) > (sb[2] - sb[0]) * 1.4)
+    h_score = sum((sb[2] - sb[0]) for _, sb in matched if (sb[2] - sb[0]) > (sb[3] - sb[1]) * 1.4)
+    if force_vertical:
+        is_vertical = True
+    elif v_score > 0 or h_score > 0:
+        is_vertical = _is_cjk_dominant(text) and v_score > h_score
+    else:
+        is_vertical = _is_cjk_dominant(text) and bh > bw * 1.65
 
     if is_vertical:
+        # Drop tiny side-punctuation/noise boxes (both much shorter and narrower than real columns)
+        max_col_h = max((sb[3] - sb[1]) for _, sb in matched)
+        col_cands = [item for item in matched if (item[1][3] - item[1][1]) >= max_col_h * 0.25]
+        if col_cands and len(col_cands) < len(matched):
+            col_w_med = _median([item[1][2] - item[1][0] for item in col_cands])
+            filtered = [
+                item for item in matched
+                if (item[1][3] - item[1][1]) >= max_col_h * 0.2
+                or (item[1][2] - item[1][0]) >= col_w_med * 0.65
+            ]
+            if filtered:
+                matched = filtered
         # Sort right-to-left, grouping boxes in the same vertical column top-to-bottom
         matched.sort(key=lambda item: -(item[1][0] + item[1][2]) * 0.5)
         columns = []
@@ -871,11 +968,21 @@ def _align_block_det(text, q, det_page, page_w, page_h):
                 ordered.append((quad_pt, max(1.0, math.dist(quad_pt[0], quad_pt[1]))))
 
     total_len = sum(w for _, w in ordered)
-    if total_len < bw * 0.15 and not is_vertical:
+    if is_vertical:
+        if total_len < bh * 0.15:
+            return None
+    elif total_len < bw * 0.15:
         return None
 
-    clean_text = re.sub(r'\s*\n\s*', ' ', text).strip()
-    parts = _distribute_text(clean_text, [w for _, w in ordered])
+    explicit = [s.strip() for s in text.splitlines() if s.strip()]
+    if is_vertical:
+        if len(explicit) > 1 and len(explicit) == len(ordered):
+            parts = explicit
+        else:
+            parts = _distribute_text(re.sub(r'\s*\n\s*', '', text).strip(), [w for _, w in ordered])
+    else:
+        clean_text = re.sub(r'\s*\n\s*', ' ', text).strip()
+        parts = _distribute_text(clean_text, [w for _, w in ordered])
     out = []
     for part, (quad_pt, _) in zip(parts, ordered):
         if part:
@@ -937,11 +1044,12 @@ def align_pages(doc, pages, *, mode='pixel', det_pages=None, warnings=None):
             if label == 'table' and raw_html and '<tr' in raw_html.lower():
                 sub_items = _align_table_block(raw_html, q, pixmap_info, data['width'], data['height'])
 
+            force_vertical = label == 'vertical_text' or 'vertical' in label.lower()
             if sub_items is None and mode == 'det' and det_page is not None:
-                sub_items = _align_block_det(text, q, det_page, data['width'], data['height'])
+                sub_items = _align_block_det(text, q, det_page, data['width'], data['height'], force_vertical=force_vertical)
 
             if sub_items is None:
-                sub_items = _align_block_pixel(text, q, pixmap_info, data['width'], data['height'])
+                sub_items = _align_block_pixel(text, q, pixmap_info, data['width'], data['height'], force_vertical=force_vertical)
 
             if sub_items:
                 page_refined = True

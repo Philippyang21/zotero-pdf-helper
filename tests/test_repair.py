@@ -499,6 +499,187 @@ class RepairTests(unittest.TestCase):
             r_first = doc[0].search_for('天地')[0]
             r_third = doc[0].search_for('寒来')[0]
             self.assertGreater(r_first.x0, r_third.x1)
+            # Verify top-to-bottom ordering and exact in-band coordinates for every column
+            for top_word, bot_word in [('天地', '玄黄'), ('玄黄', '宇宙'), ('宇宙', '洪荒'), ('日月', '列张'), ('寒来', '冬藏')]:
+                tops = doc[0].search_for(top_word)
+                bots = doc[0].search_for(bot_word)
+                self.assertTrue(tops and bots, f'Missing {top_word} or {bot_word}')
+                rt, rb = tops[0], bots[0]
+                self.assertLessEqual(rt.y1, rb.y0 + 2)
+                for r in (rt, rb):
+                    self.assertGreaterEqual(r.y0, 70)
+                    self.assertLessEqual(r.y1, 300)
+                    self.assertGreaterEqual(r.x0, 335)
+                    self.assertLessEqual(r.x1, 495)
+
+    def test_vl18_vertical_with_ruling_lines_border_and_short_title(self):
+        scan_pdf = self.root / 'vl-ruled-vertical.pdf'
+        cols = ['子曰学而时习之', '不亦说乎有朋自', '远方来不亦乐乎']
+        def draw(p):
+            # Horizontal top/bottom frame borders
+            p.draw_line((315, 76), (510, 76), color=(0, 0, 0), width=2.0)
+            p.draw_line((315, 290), (510, 290), color=(0, 0, 0), width=2.0)
+            # 4 vertical ruling lines (乌丝栏) surrounding 3 columns
+            for lx in (315, 380, 445, 510):
+                p.draw_line((lx, 76), (lx, 290), color=(0, 0, 0), width=1.6)
+            col_centers = [466, 401, 336]
+            for cx, col in zip(col_centers, cols):
+                for idx, ch in enumerate(col):
+                    p.insert_text((cx, 108 + idx * 26), ch, fontsize=18, fontname='TestCJK', color=(0, 0, 0))
+            # Short 2-character vertical title
+            p.insert_text((535, 110), '卷', fontsize=20, fontname='TestCJK', color=(0, 0, 0))
+            p.insert_text((535, 138), '一', fontsize=20, fontname='TestCJK', color=(0, 0, 0))
+        self._make_scan_pdf(scan_pdf, draw)
+
+        vl_raw = [{
+            'width': 1200, 'height': 1680, 'page_index': 0,
+            'parsing_res_list': [
+                {'block_label': 'text', 'block_content': ''.join(cols), 'block_bbox': [626, 148, 1024, 584]},
+                {'block_label': 'vertical_text', 'block_content': '卷一', 'block_bbox': [1062, 175, 1120, 300]},
+            ],
+        }]
+        out_pdf = self.root / 'vl-ruled-vertical-out.pdf'
+        res = generate(scan_pdf, vl_raw, ''.join(cols) + '卷一', out_pdf, align_mode='pixel')
+        self.assertEqual(res['inserted'], 4)  # 3 columns + 1 short vertical title
+        with fitz.open(out_pdf) as doc:
+            page = doc[0]
+            for top_word, bot_word, x_lo, x_hi in [
+                ('子曰', '习之', 445, 510),
+                ('不亦', '朋自', 380, 445),
+                ('远方', '乐乎', 315, 380),
+            ]:
+                rt = page.search_for(top_word)[0]
+                rb = page.search_for(bot_word)[0]
+                self.assertLess(rt.y1, rb.y0 + 2)
+                self.assertGreaterEqual(rt.x0, x_lo - 4)
+                self.assertLessEqual(rt.x1, x_hi + 4)
+                self.assertGreaterEqual(rt.y0, 72)
+                self.assertLessEqual(rb.y1, 294)
+            r_juan = page.search_for('卷')[0]
+            r_yi = page.search_for('一')[0]
+            self.assertLess(r_juan.y1, r_yi.y0 + 2)
+
+    def test_vl18_det_vertical_alignment_weighted_and_exact_coords(self):
+        scan_pdf = self.root / 'vl-det-vertical.pdf'
+        cols = ['天地玄黄宇宙洪荒', '日月盈昃辰宿列张', '寒来暑往秋收冬藏']
+        def draw(p):
+            for cx, col in zip([460, 405, 350], cols):
+                for idx, ch in enumerate(col):
+                    p.insert_text((cx, 100 + idx * 24), ch, fontsize=18, fontname='TestCJK', color=(0, 0, 0))
+        self._make_scan_pdf(scan_pdf, draw)
+
+        vl_raw = [{
+            'width': 1200, 'height': 1680, 'page_index': 0,
+            'parsing_res_list': [
+                {'block_label': 'text', 'block_content': ''.join(cols), 'block_bbox': [680, 155, 975, 600]},
+            ],
+        }]
+        # 3 tall vertical columns + 4 tiny square punctuation boxes inside the block
+        det_pages = {'pages': [{
+            'index': 0, 'width': 600, 'height': 840,
+            'polys': [
+                [[348, 82], [372, 82], [372, 274], [348, 274]],
+                [[458, 82], [482, 82], [482, 274], [458, 274]],
+                [[403, 82], [427, 82], [427, 274], [403, 274]],
+                [[372, 120], [380, 120], [380, 128], [372, 128]],
+                [[427, 150], [435, 150], [435, 158], [427, 158]],
+                [[482, 180], [490, 180], [490, 188], [482, 188]],
+                [[372, 210], [380, 210], [380, 218], [372, 218]],
+            ],
+        }]}
+        out_pdf = self.root / 'vl-det-vertical-out.pdf'
+        generate(scan_pdf, vl_raw, ''.join(cols), out_pdf, align_mode='det', det_pages=det_pages)
+        with fitz.open(out_pdf) as doc:
+            page = doc[0]
+            rt = page.search_for('天地')[0]
+            rb = page.search_for('洪荒')[0]
+            r_mid = page.search_for('日月')[0]
+            r_left = page.search_for('寒来')[0]
+            self.assertLess(rt.y1, rb.y0)
+            self.assertGreater(rt.x0, r_mid.x1)
+            self.assertGreater(r_mid.x0, r_left.x1)
+            self.assertGreaterEqual(rt.y0, 80)
+            self.assertLessEqual(rb.y1, 276)
+
+    def test_structure_v3_vertical_overall_ocr_res_orientation_and_order(self):
+        scan_pdf = self.root / 'v3-vertical.pdf'
+        col1, col2, col3 = '天地玄黄宇宙', '日月盈昃辰宿', '寒来暑往秋收'
+        def draw(p):
+            for cx, col in zip([460, 405, 350], [col1, col2, col3]):
+                for idx, ch in enumerate(col):
+                    p.insert_text((cx, 100 + idx * 24), ch, fontsize=18, fontname='TestCJK', color=(0, 0, 0))
+        self._make_scan_pdf(scan_pdf, draw)
+
+        # Scrambled order with standard top-left image rec_polys (tl->tr narrow, tl->bl tall)
+        v3_raw = [{
+            'width': 600, 'height': 840, 'page_index': 0,
+            'parsing_res_list': [
+                {'block_label': 'text', 'block_bbox': [340, 75, 490, 260]},
+            ],
+            'overall_ocr_res': {
+                'rec_texts': [col3, col1, col2],
+                'rec_polys': [
+                    [[348, 82], [372, 82], [372, 240], [348, 240]],
+                    [[458, 82], [482, 82], [482, 240], [458, 240]],
+                    [[403, 82], [427, 82], [427, 240], [403, 240]],
+                ],
+            },
+        }]
+        out_pdf = self.root / 'v3-vertical-out.pdf'
+        res = generate(scan_pdf, v3_raw, col1 + col2 + col3, out_pdf, align_mode='pixel')
+        self.assertEqual(res['inserted'], 3)
+        with fitz.open(out_pdf) as doc:
+            page = doc[0]
+            text = page.get_text()
+            self.assertLess(text.index(col1), text.index(col2))
+            self.assertLess(text.index(col2), text.index(col3))
+            for top_word, bot_word, x_lo, x_hi in [
+                ('天地', '宇宙', 456, 484),
+                ('日月', '辰宿', 401, 429),
+                ('寒来', '秋收', 346, 374),
+            ]:
+                rt = page.search_for(top_word)[0]
+                rb = page.search_for(bot_word)[0]
+                self.assertLess(rt.y1, rb.y0)
+                self.assertGreaterEqual(rt.x0, x_lo)
+                self.assertLessEqual(rt.x1, x_hi)
+                self.assertGreaterEqual(rt.y0, 80)
+                self.assertLessEqual(rb.y1, 242)
+
+    def test_rotated_page_vertical_and_horizontal_display_coords(self):
+        for rot in (90, 270):
+            src = self.root / f'rot-{rot}.pdf'
+            out = self.root / f'rot-{rot}-out.pdf'
+            with fitz.open() as doc:
+                p = doc.new_page(width=400, height=600)
+                p.set_rotation(rot)
+                doc.save(src)
+            # In display space (600x400), horizontal at [50,80,250,100], vertical at [300,80,320,280]
+            raw = {
+                'schema': 'zotero-paddleocr/1',
+                'pages': [{
+                    'index': 0, 'width': 600, 'height': 400, 'space': 'display',
+                    'lines': [
+                        {'text': '横排测试', 'quad': [[50, 80], [250, 80], [250, 100], [50, 100]], 'order': 0},
+                        {'text': '天地玄黄', 'quad': [[320, 80], [320, 280], [300, 280], [300, 80]], 'order': 1},
+                    ],
+                }],
+            }
+            generate(src, raw, '横排测试天地玄黄', out)
+            with fitz.open(out) as doc:
+                page = doc[0]
+                rh = page.search_for('横排测试')[0] * page.rotation_matrix
+                rt = page.search_for('天')[0] * page.rotation_matrix
+                rb = page.search_for('黄')[0] * page.rotation_matrix
+                for got, exp in [
+                    (rh, fitz.Rect(50, 80, 250, 100)),
+                    (rt, fitz.Rect(300, 80, 320, 130)),
+                    (rb, fitz.Rect(300, 230, 320, 280)),
+                ]:
+                    self.assertAlmostEqual(got.x0, exp.x0, delta=1.5)
+                    self.assertAlmostEqual(got.y0, exp.y0, delta=1.5)
+                    self.assertAlmostEqual(got.x1, exp.x1, delta=1.5)
+                    self.assertAlmostEqual(got.y1, exp.y1, delta=1.5)
 
     def test_vl18_det_alignment_and_graceful_fallback_in_engine(self):
         scan_pdf = self.root / 'vl-det.pdf'

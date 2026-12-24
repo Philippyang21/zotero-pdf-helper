@@ -12,6 +12,79 @@ def clean_text(text):
     return ''.join(c for c in html.unescape(str(text)) if c in '\n\t' or ord(c) >= 32)
 
 
+def _has_cjk(text):
+    for ch in text:
+        code = ord(ch)
+        if (
+            0x4E00 <= code <= 0x9FFF
+            or 0x3400 <= code <= 0x4DBF
+            or 0xF900 <= code <= 0xFAFF
+            or 0x3000 <= code <= 0x303F
+            or 0xFF00 <= code <= 0xFFEF
+            or 0x20000 <= code <= 0x2A6DF
+        ):
+            return True
+    return False
+
+
+def _is_vertical_line_box(text, q, owner_label=''):
+    # Only orient axis-aligned/horizontal-ish top-left quads; leave already-rotated quads alone.
+    if abs(q[1][0] - q[0][0]) < abs(q[1][1] - q[0][1]):
+        return False
+    w = (math.dist(q[0], q[1]) + math.dist(q[3], q[2])) * 0.5
+    h = (math.dist(q[0], q[3]) + math.dist(q[1], q[2])) * 0.5
+    compact = re.sub(r'\s+', '', text)
+    if len(compact) < 2:
+        return False
+    if 'vertical' in (owner_label or '').lower() and h > w * 1.25:
+        return True
+    if _has_cjk(compact) and h > w * 1.5:
+        return True
+    if len(compact) >= 3 and h > w * 2.2:
+        return True
+    return False
+
+
+def _orient_vertical_quad(q):
+    if q[1][0] >= q[0][0] and q[3][1] >= q[0][1]:
+        # Rotate +90 deg clockwise in screen space: TL=top-right, TR=bottom-right, BR=bottom-left, BL=top-left.
+        return [q[1], q[2], q[3], q[0]]
+    xs = [p[0] for p in q]
+    ys = [p[1] for p in q]
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    return [[x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+
+
+def _sort_vertical_lines(group):
+    items = []
+    for line in group:
+        q = line['quad']
+        xs = [p[0] for p in q]
+        ys = [p[1] for p in q]
+        items.append((line, min(xs), max(xs), (min(xs) + max(xs)) * 0.5, min(ys)))
+    items.sort(key=lambda item: -item[3])
+    columns = []
+    for item in items:
+        _, x0, x1, cx, _ = item
+        placed = False
+        for col in columns:
+            _, rx0, rx1, _, _ = col[0]
+            overlap = min(x1, rx1) - max(x0, rx0)
+            min_w = max(1e-3, min(x1 - x0, rx1 - rx0))
+            if overlap / min_w >= 0.45:
+                col.append(item)
+                placed = True
+                break
+        if not placed:
+            columns.append([item])
+    columns.sort(key=lambda col: -(sum(i[3] for i in col) / len(col)))
+    ordered = []
+    for col in columns:
+        col.sort(key=lambda item: (item[4], item[0]['order']))
+        ordered.extend(item[0] for item in col)
+    return ordered
+
+
 def quad(box):
     if not isinstance(box, (list, tuple)):
         raise ValueError('文字坐标缺失')
@@ -123,7 +196,12 @@ def normalize(raw, expected_pages, markdown='', *, pdf_dimensions=None, legacy_s
                     if bbox and bbox[0] <= cx <= bbox[2] and bbox[1] <= cy <= bbox[3]:
                         owners.append(((bbox[2]-bbox[0])*(bbox[3]-bbox[1]), bindex))
                 owner = min(owners)[1] if owners else len(blocks)
-                lines.append(dict(text=text, quad=q, order=(owner, min(p[1] for p in q), order)))
+                owner_label = (blocks[owner].get('block_label') or '') if owner < len(blocks) else ''
+                lines.append(dict(
+                    text=text, quad=q, order=(owner, min(p[1] for p in q), order),
+                    _owner=owner, _owner_label=owner_label,
+                ))
+            is_ocr_lines = bool(lines)
             if not lines:
                 # Block-level coordinates remain useful; align.py can refine them to lines.
                 ocr_images = page.get('model_settings', {}).get('use_ocr_for_image_block') is True
@@ -140,6 +218,7 @@ def normalize(raw, expected_pages, markdown='', *, pdf_dimensions=None, legacy_s
                         lines.append(item)
                 if lines:
                     warnings.append(f'第 {index+1} 页仅有块级定位，复制范围可能较宽')
+        is_ocr_lines = False if canonical else is_ocr_lines
         lines.sort(key=lambda line: line['order'])
         for line in lines:
             q = line['quad']
@@ -150,6 +229,29 @@ def normalize(raw, expected_pages, markdown='', *, pdf_dimensions=None, legacy_s
             if any(x < -width*.03 or x > width*1.03 or y < -height*.03 or y > height*1.03 for x,y in q):
                 raise ValueError(f'第 {index+1} 页文字框大幅超出页面；坐标尺度可能不匹配')
             line['quad'] = q
+        if not canonical and is_ocr_lines:
+            for line in lines:
+                if _is_vertical_line_box(line['text'], line['quad'], line.get('_owner_label', '')):
+                    line['quad'] = _orient_vertical_quad(line['quad'])
+                    line['_vertical'] = True
+            groups = {}
+            for line in lines:
+                groups.setdefault(line['_owner'], []).append(line)
+            reordered = []
+            for owner_id in sorted(groups):
+                group = groups[owner_id]
+                owner_label = group[0].get('_owner_label', '')
+                vertical_count = sum(1 for item in group if item.get('_vertical'))
+                if 'vertical' in owner_label.lower() or vertical_count > len(group) * 0.5:
+                    reordered.extend(_sort_vertical_lines(group))
+                else:
+                    group.sort(key=lambda item: item['order'])
+                    reordered.extend(group)
+            lines = reordered
+            for line in lines:
+                line.pop('_owner', None)
+                line.pop('_owner_label', None)
+                line.pop('_vertical', None)
         normalized.append(dict(index=index, width=width, height=height, space=space, lines=lines))
     normalized.sort(key=lambda p:p['index'])
     if not any(p['lines'] for p in normalized):

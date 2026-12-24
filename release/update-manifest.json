@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "published": false,
   "addonId": "paddleocr-pdf-repair@local.tools",
-  "latestVersion": "0.1.23",
+  "latestVersion": "0.1.24",
   "minZoteroVersion": "7.0",
   "maxZoteroVersion": "10.0.*",
-  "releaseNotes": "新增 PaddleOCR-VL-1.8 云端与本机双方式接入（支持 Docker vLLM 一键启停与显存释放）、VL-1.8 文字层逐字选区双引擎（含 GPU 优先加速行检测）、设置页通俗化重构与快捷预设，移除无效账户额度卡片。",
-  "releaseUrl": "https://github.com/Philippyang21/zotero-pdf-helper/releases/tag/v0.1.23"
+  "releaseNotes": "修复竖排古籍与旋转页面的文字层选区错位，改进 PaddleOCR-VL-1.8 竖排古籍逐字对齐（乌丝栏、短标题与小标点适配），补齐 PP-StructureV3 竖排阅读顺序，并修复覆盖升级后后台偶发停留在旧版的问题。",
+  "releaseUrl": "https://github.com/Philippyang21/zotero-pdf-helper/releases/tag/v0.1.24"
 }

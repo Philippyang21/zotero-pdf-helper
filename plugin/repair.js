@@ -166,9 +166,9 @@ var PDFRepair = class {
         if (health.version!==this.version) throw new Error('辅助程序版本不同，正在重新启动…');
         await this.configure(); return;
       } catch (error) {
+        // Version mismatch or stale helper: shut it down before clearing connection.
+        try { if (this.connection) await this.request('POST','/shutdown',{},1000); } catch (_) {}
         this.connection=null;
-        // Version mismatch or stale helper: shut it down and re-extract.
-        try { await this.request('POST','/shutdown',{},1000); } catch (_) {}
         try { await IOUtils.remove(this.descriptor); } catch (_) {}
       }
     }

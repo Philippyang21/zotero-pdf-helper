@@ -3,7 +3,7 @@
 [![Zotero](https://img.shields.io/badge/Zotero-7%20%7C%208%20%7C%209%20%7C%2010.0.x-cc2936?style=flat-square&logo=zotero&logoColor=white)](https://www.zotero.org/)
 [![Using Zotero Plugin Template](https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github)](https://github.com/windingwind/zotero-plugin-template)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.23-blue?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/releases)
+[![Version](https://img.shields.io/badge/version-0.1.24-blue?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/Philippyang21/zotero-pdf-helper?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/stargazers)
 [![GitHub Downloads](https://img.shields.io/github/downloads/Philippyang21/zotero-pdf-helper/total?style=flat-square)](https://github.com/Philippyang21/zotero-pdf-helper/releases)
 
@@ -16,7 +16,7 @@ PDF OCR Helper依托paddleocr，为 Zotero 中的图片型 PDF 添加可搜索�
 
 > **下载与更新**：正式安装包见 [Releases](https://github.com/Philippyang21/zotero-pdf-helper/releases)。本地测试包可从文件覆盖安装。
 
-> **0.1.23 更新**：新增 PaddleOCR-VL-1.8（云端 + 本机双方式，支持 Docker vLLM 一键启停与显存自动释放）、VL-1.8 逐行/逐字选区双引擎（本机神经网络行检测支持 GPU 优先加速）与设置页快捷预设。[VL-1.8 本地部署与配置指南](#接入本地部署的-paddleocr-vl-18) · [更新说明](docs/CHANGELOG-0.1.23.md)。
+> **0.1.24 更新**：修复竖排书、古籍与旋转页面的文字层选区错位，改进 PaddleOCR-VL-1.8 竖排古籍（乌丝栏、短标题、标点）逐字对齐，补齐 PP-StructureV3 竖排阅读顺序，并修复覆盖升级后后台偶发停留在旧版的问题。[VL-1.8 本地部署与配置指南](#接入本地部署的-paddleocr-vl-18) · [更新说明](docs/CHANGELOG-0.1.24.md)。
 
 > **Markdown 全局同步**：在“高亮与复制”中开启一个开关，即可按标题自动匹配所有文献条目下的 PDF 和 MD，无需逐条设置。[使用说明](docs/CHANGELOG-0.1.18.md)。
 

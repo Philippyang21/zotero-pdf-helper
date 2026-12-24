@@ -69,7 +69,9 @@ def generate(source, raw, markdown, output, cancelled=lambda:False, *, legacy_sc
                         warnings.append('字体不支持部分字符：' + ''.join(dict.fromkeys(unsupported))[:24])
                     span = FONT.ascender-FONT.descender
                     baseline = subtop + subv*(FONT.ascender/span)
-                    matrix = fitz.Matrix(u.x/natural, u.y/natural, subv.x/span, subv.y/span, 0, 0)
+                    # MuPDF page coords are Y-down while insert_text morph applies in PDF Y-up space;
+                    # conjugate by diag(1, -1) so off-diagonal (b, c) terms negate.
+                    matrix = fitz.Matrix(u.x/natural, -u.y/natural, -subv.x/span, subv.y/span, 0, 0)
                     page.insert_text(baseline, part, fontsize=1, fontname='OCRUnicode',
                                      render_mode=3, morph=(baseline, matrix), overlay=True)
                     inserted += 1
